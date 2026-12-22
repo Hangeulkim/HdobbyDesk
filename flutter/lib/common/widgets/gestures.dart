@@ -3,6 +3,35 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/common/widgets/remote_input.dart';
 
+// Only called for recognized taps. Distances are logical pixels in the
+// displayed image, independent of the resolution of the remote monitor.
+class DirectTapTracker {
+  Offset? _last;
+  Duration _when = Duration.zero;
+  PointerDeviceKind? _kind;
+
+  void reset() => _last = null;
+
+  Offset resolve(TapDownDetails? down, TapUpDetails up, Duration now) {
+    final finger = up.kind == PointerDeviceKind.touch;
+    final start = down?.localPosition ?? up.localPosition;
+    final drift = (up.localPosition - start).distance;
+    final position = drift <= (finger ? 8.0 : 1.0) ? start : up.localPosition;
+    final last = _last;
+    if (last != null &&
+        _kind == up.kind &&
+        now - _when <= const Duration(milliseconds: 250) &&
+        (position - last).distance <= (finger ? 6.0 : 1.5)) {
+      reset();
+      return last;
+    }
+    _kind = up.kind;
+    _last = position;
+    _when = now;
+    return position;
+  }
+}
+
 enum GestureState {
   none,
   oneFingerPan,
@@ -39,12 +68,14 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
   var _currentState = GestureState.none;
   Timer? _debounceTimer;
+  bool _finishingPinch = false;
 
   void _init() {
     debugPrint("CustomTouchGestureRecognizer init");
     // onStart = (d) {};
     onUpdate = (d) {
       _debounceTimer?.cancel();
+      if (_finishingPinch && d.pointerCount == 1) return;
       if (d.pointerCount == 1 && _currentState != GestureState.oneFingerPan) {
         onOneFingerStartDebounce(d);
       } else if (d.pointerCount == 2 &&
@@ -114,9 +145,9 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
         default:
           break;
       }
-      _debounceTimer = Timer(Duration(milliseconds: 200), () {
-        _currentState = GestureState.none;
-      });
+      _finishingPinch = d.pointerCount > 0 &&
+          (_finishingPinch || _currentState == GestureState.twoFingerScale);
+      _currentState = GestureState.none;
     };
   }
 
@@ -170,6 +201,13 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
   DragEndDetails _getDragEndDetails(ScaleEndDetails d) =>
       DragEndDetails(velocity: d.velocity);
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    super.didStopTrackingLastPointer(pointer);
+    _finishingPinch = false;
+    _debounceTimer?.cancel();
+  }
 
   @override
   void rejectGesture(int pointer) {

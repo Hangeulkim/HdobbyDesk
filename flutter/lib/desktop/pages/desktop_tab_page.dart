@@ -25,8 +25,8 @@ class DesktopTabPage extends StatefulWidget {
       tabController.add(TabInfo(
           key: kTabLabelSettingPage,
           label: kTabLabelSettingPage,
-          selectedIcon: Icons.build_sharp,
-          unselectedIcon: Icons.build_outlined,
+          selectedIcon: Icons.settings,
+          unselectedIcon: Icons.settings_outlined,
           page: DesktopSettingPage(
             key: const ValueKey(kTabLabelSettingPage),
             initialTabkey: initialPage,
@@ -100,7 +100,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
                 offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
                 child: ActionIcon(
                   message: 'Settings',
-                  icon: IconFont.menu,
+                  icon: Icons.settings,
                   onTap: DesktopTabPage.onAddSetting,
                   isClose: false,
                 ),

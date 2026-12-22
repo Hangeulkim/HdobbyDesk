@@ -123,7 +123,7 @@ class ImagePainter extends CustomPainter {
       paint.filterQuality = FilterQuality.high;
     }
     canvas.drawImage(
-        image!, Offset(x.toInt().toDouble(), y.toInt().toDouble()), paint);
+        image!, Offset(x, y), paint);
   }
 
   @override

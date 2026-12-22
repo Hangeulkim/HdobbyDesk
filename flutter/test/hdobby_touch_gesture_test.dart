@@ -4,6 +4,71 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common/widgets/gestures.dart';
 
 void main() {
+  test('finger drift is filtered while pen corrections are preserved', () {
+    final down = TapDownDetails(localPosition: const Offset(40, 80));
+    for (final kind in [
+      PointerDeviceKind.touch,
+      PointerDeviceKind.stylus,
+      PointerDeviceKind.invertedStylus,
+    ]) {
+      final up = TapUpDetails(
+        kind: kind,
+        localPosition: const Offset(43, 85),
+        globalPosition: const Offset(73, 112),
+      );
+      expect(DirectTapTracker().resolve(down, up, Duration.zero),
+          kind == PointerDeviceKind.touch ? down.localPosition : up.localPosition);
+    }
+  });
+
+  test('only a close, quick second tap reuses the first target', () {
+    final tracker = DirectTapTracker();
+    Offset tap(double x, int ms, [PointerDeviceKind kind = PointerDeviceKind.touch]) =>
+        tracker.resolve(null, TapUpDetails(kind: kind, globalPosition: Offset(x, 0)),
+            Duration(milliseconds: ms));
+    expect(tap(50, 0).dx, 50);
+    expect(tap(55, 180).dx, 50);
+    expect(tap(53, 240).dx, 53);
+    expect(tap(58, 600).dx, 58);
+    expect(tap(66, 700).dx, 66);
+    expect(tap(67, 750, PointerDeviceKind.stylus).dx, 67);
+    expect(tap(70, 850, PointerDeviceKind.stylus).dx, 70);
+    tracker.reset();
+    expect(tap(71, 900, PointerDeviceKind.stylus).dx, 71);
+  });
+
+  test('lifting one finger after a pinch never starts a remote drag', () {
+    final gesture = CustomTouchGestureRecognizer();
+    var drags = 0;
+    var scales = 0;
+    gesture.onOneFingerPanStart = (_) => drags++;
+    gesture.onTwoFingerScaleUpdate = (_) => scales++;
+    gesture.onUpdate!(ScaleUpdateDetails(pointerCount: 2));
+    gesture.onEnd!(ScaleEndDetails(pointerCount: 1));
+    gesture.onUpdate!(ScaleUpdateDetails(pointerCount: 1));
+    expect(scales, 1);
+    expect(drags, 0);
+    gesture.onEnd!(ScaleEndDetails());
+    gesture.onUpdate!(ScaleUpdateDetails(pointerCount: 1));
+    expect(drags, 1);
+    gesture.dispose();
+  });
+
+  test('rapid separate drags each begin at their local position', () {
+    final gesture = CustomTouchGestureRecognizer();
+    final starts = <Offset>[];
+    gesture.onOneFingerPanStart = (d) => starts.add(d.localPosition);
+    for (final x in [10.0, 120.0]) {
+      gesture.onUpdate!(ScaleUpdateDetails(
+          pointerCount: 1,
+          focalPoint: Offset(x + 30, 60),
+          localFocalPoint: Offset(x, 40)));
+      gesture.onEnd!(ScaleEndDetails());
+    }
+    expect(starts, [const Offset(10, 40), const Offset(120, 40)]);
+    gesture.dispose();
+  });
+
   testWidgets('single touch tap reaches remote click beside multi-touch gestures',
       (tester) async {
     var taps = 0;

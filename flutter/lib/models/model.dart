@@ -2457,9 +2457,10 @@ class CanvasModel with ChangeNotifier {
 
   // mobile only
   double getAdjustY() {
+    if (isAndroid) return 0;
     final bottom =
         parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0;
-    return max(bottom - MediaQueryData.fromView(ui.window).padding.top, 0);
+    return bottom;
   }
 
   updateSize() => _size = getSize();
@@ -3157,7 +3158,8 @@ class CursorModel with ChangeNotifier {
       // `lastIsBlocked` will be set when the cursor is moving or touch somewhere else.
       _lastIsBlocked = true;
     }
-    if (isMobile && _lastKeyboardIsVisible != keyboardIsVisible) {
+    // Keep the user's pan and zoom while typing on Android.
+    if (isIOS && _lastKeyboardIsVisible != keyboardIsVisible) {
       if (keyboardIsVisible) {
         parent.target?.canvasModel.saveMobileOffsetBeforeSoftKeyboard();
         parent.target?.canvasModel.mobileFocusCanvasCursor();
@@ -3485,8 +3487,12 @@ class CursorModel with ChangeNotifier {
       }
 
       final scale = parent.target?.canvasModel.scale ?? 1.0;
-      var movement =
-          movementInRect(_x + delta.dx / scale, _y + delta.dy / scale, rect);
+      // A delayed host cursor echo must not displace a direct touch drag.
+      final target = isAndroid && (parent.target?.ffiModel.touchMode ?? false)
+          ? _getNewPos(localPosition.dx, localPosition.dy,
+              parent.target?.canvasModel.getAdjustY() ?? 0)
+          : Offset(_x + delta.dx / scale, _y + delta.dy / scale);
+      var movement = movementInRect(target.dx, target.dy, rect);
       if (movement == null) {
         return;
       }

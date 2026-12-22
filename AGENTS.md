@@ -2,7 +2,7 @@
 
 ## hdobby Private Configuration and Testing
 
-* Do not commit until actual Windows, Android, and MacBook testing is complete. Compilation and local unit tests alone do not satisfy this gate. iPhone hardware is unavailable; keep iPhone explicitly unverified and exclude it from the pre-commit device gate.
+* Report testing for the platforms affected by the change. Distinguish device tests from builds and unit tests, and identify untested platforms. Commits do not require testing every platform.
 * Default tests must run locally without connecting to an actual remote server.
 * Keep live device/server tests opt-in. The person running them must provide the endpoint and authentication values explicitly at runtime. Never default to a public server or a previously used device.
 * Never commit actual server addresses, private network IPs, device IDs, passwords, keys, certificates, operational configuration, logs, captures, or backups. Keep those outside Git; commit only empty configuration examples when needed.

@@ -151,7 +151,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
-      shouldBeBlocked(_block, canBeBlocked);
+      if (!isWindows) shouldBeBlocked(_block, canBeBlocked);
     }
   }
 
@@ -159,6 +159,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (isWindows) return;
     _videoConnTimer =
         periodic_immediate(Duration(milliseconds: 1000), () async {
       if (!mounted) {
@@ -252,6 +253,9 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   }
 
   Widget _buildBlock({required List<Widget> children}) {
+    // Windows hides this window from capture and filters remote mouse and
+    // keyboard events in the native host. Keep local input available.
+    if (isWindows) return Row(children: children);
     // check both mouseMoveTime and videoConnCount
     return Obx(() {
       final videoConnBlock =

@@ -100,6 +100,8 @@ class _RawTouchGestureDetectorRegionState
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
+  final _directTaps = DirectTapTracker();
+  final _tapClock = Stopwatch()..start();
 
   PointerDeviceKind? lastDeviceKind;
 
@@ -167,8 +169,12 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
     if (handleTouch) {
-      final isMoved =
-          await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
+      // A small finger drift at lift-off is magnified on a scaled desktop.
+      final point = isAndroid && !_touchModePanStarted
+          ? _directTaps.resolve(lastTapDownDetails, d, _tapClock.elapsed)
+          : d.localPosition;
+      final isMoved = await ffi.cursorModel.move(point.dx, point.dy);
+      if (!isMoved) _directTaps.reset();
       if (isMoved) {
         // If pan already handled 'down', don't send it again.
         if (lastTapDownDetails != null && !_touchModePanStarted) {
@@ -369,6 +375,7 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onOneFingerPanStart(BuildContext context, DragStartDetails d) async {
+    _directTaps.reset();
     final generation = ++_touchPanGeneration;
     final TapDownDetails? lastTapDownDetails = _lastTapDownDetails;
     _lastTapDownDetails = null;
@@ -377,7 +384,13 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
     if (handleTouch) {
-      if (lastTapDownDetails != null) {
+      if (isAndroid) {
+        final start = lastTapDownDetails?.localPosition ??
+            (DateTime.now().millisecondsSinceEpoch - _cacheLongPressPositionTs < 500
+                ? _cacheLongPressPosition
+                : d.localPosition);
+        if (!await ffi.cursorModel.move(start.dx, start.dy)) return;
+      } else if (lastTapDownDetails != null) {
         await ffi.cursorModel.move(lastTapDownDetails.localPosition.dx,
             lastTapDownDetails.localPosition.dy);
       }
@@ -399,7 +412,7 @@ class _RawTouchGestureDetectorRegionState
       // we consider to use the long press position as the start position.
       //
       // TODO: We should find a better way to send the first pan event as soon as possible.
-      if (DateTime.now().millisecondsSinceEpoch - _cacheLongPressPositionTs <
+      if (!isAndroid && DateTime.now().millisecondsSinceEpoch - _cacheLongPressPositionTs <
           500) {
         await ffi.cursorModel
             .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
@@ -498,6 +511,7 @@ class _RawTouchGestureDetectorRegionState
 
   // scale + pan event
   onTwoFingerScaleStart(ScaleStartDetails d) {
+    _directTaps.reset();
     _lastTapDownDetails = null;
     if (_touchModePanStarted) unawaited(_finishTouchPan());
     if (isNotTouchBasedDevice()) {
@@ -537,7 +551,9 @@ class _RawTouchGestureDetectorRegionState
       }
     } else {
       // mobile
-      ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
+      // Scale around the previous local focal point, then translate once.
+      ffi.canvasModel.updateScale(
+          d.scale / _scale, d.localFocalPoint - d.focalPointDelta);
       _scale = d.scale;
       ffi.canvasModel.panX(d.focalPointDelta.dx);
       ffi.canvasModel.panY(d.focalPointDelta.dy);
@@ -605,7 +621,10 @@ class _RawTouchGestureDetectorRegionState
           ..onTapUp = onTapUp
           ..onTap = onTap;
       }),
-      DoubleTapGestureRecognizer:
+      // Windows recognizes consecutive clicks. Flutter's double-tap arena
+      // would delay every single tap while waiting for a second contact.
+      if (!(isAndroid && handleTouch && ffiModel.pi.platform == kPeerPlatformWindows))
+        DoubleTapGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
               () => DoubleTapGestureRecognizer(), (instance) {
         instance

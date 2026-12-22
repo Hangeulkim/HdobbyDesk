@@ -331,9 +331,6 @@ class ToReleaseKeys {
 }
 
 class InputModel {
-  // Called after a completed left click so mobile UI can inspect the remote
-  // cursor and offer its keyboard when a text field was selected.
-  void Function()? onLeftClick;
   // Side mouse button support for Linux.
   // Flutter's Linux embedder drops X11 button 8/9 events, so we capture them
   // natively via GDK and forward through the platform channel.
@@ -1093,7 +1090,6 @@ class InputModel {
   Future<void> tap(MouseButtons button) async {
     await sendMouse('down', button);
     await sendMouse('up', button);
-    if (button == MouseButtons.left) onLeftClick?.call();
   }
 
   Future<void> tapDown(MouseButtons button) async {
@@ -1102,7 +1098,6 @@ class InputModel {
 
   Future<void> tapUp(MouseButtons button) async {
     await sendMouse('up', button);
-    if (button == MouseButtons.left) onLeftClick?.call();
   }
 
   /// Send scroll event with scroll distance [y].
