@@ -1,0 +1,83 @@
+name: HdobbyDesk Android ARM64 native preview
+on:
+  push:
+    branches: [preview/pq-2148]
+    paths: ['.github/workflows/hdobby-android-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: |
+          python3 scripts/apply_private_network.py --apply
+          sudo apt-get update -qq
+          sudo apt-get install -y nasm ninja-build libclang-dev pkg-config libtool autoconf automake
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.92.0'
+          targets: aarch64-linux-android
+          components: rustfmt
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          prefix-key: hdobby-arm64
+          cache-on-failure: true
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        id: ndk
+        with:
+          ndk-version: r28c
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
+          doNotCache: false
+      - uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c
+        with:
+          path: /opt/artifacts/vcpkg/installed
+          key: hdobby-arm64-r28c-${{ hashFiles('vcpkg.json', 'res/vcpkg/**') }}
+      - name: Build Android native dependencies
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: bash flutter/build_android_deps.sh arm64-v8a
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          cache: true
+      - name: Generate the Flutter bindings
+        run: |
+          (cd flutter && flutter pub get)
+          curl -fLsS --retry 3 https://github.com/fzyzcjy/flutter_rust_bridge/releases/download/v1.80.1/flutter_rust_bridge_codegen-x86_64-unknown-linux-gnu-v1.80.1.tgz -o "$RUNNER_TEMP/frb.tgz"
+          echo "20c97979ececa378db89b0bdf641e60702e3c00af3779ffadb5ad21f5782c0db  $RUNNER_TEMP/frb.tgz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/frb.tgz" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/ffi/src"
+          cp src/flutter_ffi.rs "$RUNNER_TEMP/ffi/src/"
+          sed '/^\[lib\]/,$d; /^default-run/d' Cargo.toml > "$RUNNER_TEMP/ffi/Cargo.toml"
+          echo 'pub mod flutter_ffi; mod bridge_generated;' > "$RUNNER_TEMP/ffi/src/lib.rs"
+          "$RUNNER_TEMP/flutter_rust_bridge_codegen" --rust-input "$RUNNER_TEMP/ffi/src/flutter_ffi.rs" --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp "$RUNNER_TEMP"/ffi/src/bridge_generated*.rs src/
+      - name: Build and verify the ARM64 core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cargo install cargo-ndk --version 3.1.2 --locked
+          cargo test --locked --release -p hdobby_pq
+          cargo ndk --platform 21 --target aarch64-linux-android build --locked --release --features flutter,hwcodec --lib
+          mkdir dist
+          cp target/aarch64-linux-android/release/liblibhdobbydesk.so dist/libhdobbydesk.so
+          grep -aFq 'HdobbyDesk/ID/XWing06/MLDSA65' dist/libhdobbydesk.so
+          if "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --undefined-only dist/libhdobbydesk.so | grep ' sodium_'; then exit 1; fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hdobby-arm64-core
+          path: dist/libhdobbydesk.so
+          if-no-files-found: error
+          retention-days: 7
