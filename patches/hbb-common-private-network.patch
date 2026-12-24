@@ -289,7 +289,7 @@ index 9178b74..7083fe1 100644
 +        assert!(test_if_valid_server("localhost", false).is_empty());
 +        assert!(test_if_valid_server("localhost:1", false).is_empty());
 diff --git a/src/stream.rs b/src/stream.rs
-index a8e6b6c..dbc7c3f 100644
+index a8e6b6c..f19044c 100644
 --- a/src/stream.rs
 +++ b/src/stream.rs
 @@ -1 +0,0 @@
@@ -311,36 +311,70 @@ index a8e6b6c..dbc7c3f 100644
 @@ -53 +55 @@ impl Stream {
 -            Stream::Tcp(s) => s.send_raw(bytes).await,
 +            Stream::Tcp(s) | Stream::DirectTls(s) => s.send_raw(bytes).await,
-@@ -63 +65 @@ impl Stream {
+@@ -57,0 +60,10 @@ impl Stream {
++    pub fn set_session_keys(&mut self, send: Key, receive: Key) -> ResultType<()> {
++        let cipher = Some(tcp::Encrypt::directional(send, receive));
++        match self {
++            Stream::Tcp(s) => s.2 = cipher,
++            Stream::WebSocket(s) => s.encrypt = cipher,
++            _ => crate::bail!("Unsupported hybrid session transport"),
++        }
++        Ok(())
++    }
++
+@@ -63 +75 @@ impl Stream {
 -            Stream::Tcp(s) => s.set_key(key),
 +            Stream::Tcp(s) | Stream::DirectTls(s) => s.set_key(key),
-@@ -73,0 +76 @@ impl Stream {
+@@ -73,0 +86 @@ impl Stream {
 +            Stream::DirectTls(_) => true,
-@@ -86 +89 @@ impl Stream {
+@@ -86 +99 @@ impl Stream {
 -            Stream::Tcp(s) => s.next_timeout(timeout).await,
 +            Stream::Tcp(s) | Stream::DirectTls(s) => s.next_timeout(timeout).await,
-@@ -111 +114 @@ impl Stream {
+@@ -111 +124 @@ impl Stream {
 -            Self::Tcp(tcp) => tcp.send(msg).await,
 +            Self::Tcp(tcp) | Self::DirectTls(tcp) => tcp.send(msg).await,
-@@ -122 +125 @@ impl Stream {
+@@ -122 +135 @@ impl Stream {
 -            Self::Tcp(tcp) => tcp.next().await,
 +            Self::Tcp(tcp) | Self::DirectTls(tcp) => tcp.next().await,
-@@ -132 +135 @@ impl Stream {
+@@ -132 +145 @@ impl Stream {
 -            Self::Tcp(tcp) => tcp.local_addr(),
 +            Self::Tcp(tcp) | Self::DirectTls(tcp) => tcp.local_addr(),
 diff --git a/src/tcp.rs b/src/tcp.rs
-index 2296edb..ad5867f 100644
+index 2296edb..73f73fb 100644
 --- a/src/tcp.rs
 +++ b/src/tcp.rs
 @@ -1 +1 @@
 -use crate::{bail, bytes_codec::BytesCodec, ResultType, config::Socks5Server, proxy::Proxy};
 +use crate::{bail, bytes_codec::BytesCodec, config::Socks5Server, proxy::Proxy, ResultType};
+@@ -28 +28 @@ pub struct DynTcpStream(pub Box<dyn TcpStreamTrait + Send + Sync>);
+-pub struct Encrypt(pub Key, pub u64, pub u64);
++pub struct Encrypt(pub Key, pub u64, pub u64, Option<Key>);
 @@ -65 +65,4 @@ impl DerefMut for DynTcpStream {
 -pub(crate) fn new_socket(addr: std::net::SocketAddr, reuse: bool) -> Result<TcpSocket, std::io::Error> {
 +pub(crate) fn new_socket(
 +    addr: std::net::SocketAddr,
 +    reuse: bool,
 +) -> Result<TcpSocket, std::io::Error> {
+@@ -298 +301,5 @@ impl Encrypt {
+-        Self(key, 0, 0)
++        Self(key, 0, 0, None)
++    }
++
++    pub(crate) fn directional(send: Key, receive: Key) -> Self {
++        Self(send, 0, 0, Some(receive))
+@@ -302 +309 @@ impl Encrypt {
+-        if bytes.len() <= 1 {
++        if bytes.len() <= 1 && self.3.is_none() {
+@@ -307 +314 @@ impl Encrypt {
+-        match secretbox::open(bytes, &nonce, &self.0) {
++        match secretbox::open(bytes, &nonce, self.3.as_ref().unwrap_or(&self.0)) {
+diff --git a/src/websocket.rs b/src/websocket.rs
+index 7bf2108..549c286 100644
+--- a/src/websocket.rs
++++ b/src/websocket.rs
+@@ -34 +34 @@ pub struct WsFramedStream {
+-    encrypt: Option<Encrypt>,
++    pub(crate) encrypt: Option<Encrypt>,
 diff --git a/src/webrtc.rs b/src/webrtc.rs
 index 8f3c410..405d035 100644
 --- a/src/webrtc.rs

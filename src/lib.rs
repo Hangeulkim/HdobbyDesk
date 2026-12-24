@@ -12,6 +12,7 @@ mod server;
 #[cfg(not(any(target_os = "ios")))]
 pub use self::server::*;
 mod client;
+mod pq_session;
 mod ios_clipboard;
 #[cfg(all(test, not(target_os = "ios")))]
 mod hdobby_security_tests;

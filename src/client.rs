@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     check_port,
     common::input::{MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_TYPE_DOWN, MOUSE_TYPE_UP},
-    create_symmetric_key_msg, decode_id_pk, get_rs_pk, is_keyboard_mode_supported,
+    decode_id_pk, get_rs_pk, is_keyboard_mode_supported,
     kcp_stream::KcpStream,
     secure_tcp,
     ui_interface::{get_builtin_option, resolve_avatar_url, use_texture_render},
@@ -773,19 +773,29 @@ impl Client {
         let Some(message::Union::SignedId(si)) = msg_in.union else {
             bail!("Handshake failed: expected authenticated peer identity");
         };
-        let (id, their_pk_b) = decode_id_pk(&si.id, &sign::PublicKey(peer_pk))?;
-        if id != peer_id {
+        if si.id.len() > hdobby_pq::OFFER_LEN + 1024 {
+            bail!("Oversized host identity");
+        }
+        let identity = IdPk::parse_from_bytes(
+            &sign::verify(&si.id, &sign::PublicKey(peer_pk))
+                .map_err(|_| anyhow!("Host signature mismatch"))?,
+        )?;
+        if identity.id != peer_id {
             bail!("Handshake failed: peer identity mismatch");
         }
-        let (asymmetric_value, symmetric_value, session_key) = create_symmetric_key_msg(their_pk_b);
+        let (ct, keys, fingerprint) = hdobby_pq::respond(peer_id, &peer_pk, &identity.pk)
+            .map_err(|e| anyhow!(e))?;
         let mut msg_out = Message::new();
         msg_out.set_public_key(PublicKey {
-            asymmetric_value,
-            symmetric_value,
+            asymmetric_value: ct.into(),
             ..Default::default()
         });
         timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
-        conn.set_key(session_key);
+        crate::pq_session::confirm(conn, keys, false).await?;
+        #[cfg(not(test))]
+        crate::pq_session::pin(&rs_pk.0, peer_id, &fingerprint)?;
+        #[cfg(test)]
+        let _ = fingerprint;
         Ok(Some(peer_pk.to_vec()))
     }
 

@@ -197,9 +197,12 @@ async fn connect_and_login(
             },
         }
     }
-    stream.set_raw();
+    // ID sessions require authenticated frame boundaries even for tunneled bytes.
+    if matches!(&stream, Stream::DirectTls(_)) {
+        stream.set_raw();
+    }
     if !buffer.is_empty() {
-        allow_err!(stream.send_bytes(buffer.into()).await);
+        stream.send_raw(buffer).await?;
     }
     Ok(Some(stream))
 }
@@ -212,7 +215,7 @@ async fn run_forward(forward: Framed<TcpStream, BytesCodec>, stream: Stream) -> 
         tokio::select! {
             res = forward.next() => {
                 if let Some(Ok(bytes)) = res {
-                    allow_err!(stream.send_bytes(bytes.into()).await);
+                    stream.send_raw(bytes.to_vec()).await?;
                 } else {
                     break;
                 }

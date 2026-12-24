@@ -10,7 +10,7 @@ use bytes::Bytes;
 pub use connection::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use hbb_common::config::Config2;
-use hbb_common::tcp::{self, new_listener};
+use hbb_common::tcp::new_listener;
 use hbb_common::{
     allow_err,
     anyhow::Context,
@@ -21,7 +21,7 @@ use hbb_common::{
     protobuf::{Enum, Message as _},
     rendezvous_proto::*,
     socket_client,
-    sodiumoxide::crypto::{box_, sign},
+    sodiumoxide::crypto::sign,
     timeout, tokio, ResultType, Stream,
 };
 use scrap::camera;
@@ -213,16 +213,18 @@ pub(crate) async fn secure_stream(
     sk_[..].copy_from_slice(&sk);
     let sk = sign::SecretKey(sk_);
     let mut msg_out = Message::new();
-    let (our_pk_b, our_sk_b) = box_::gen_keypair();
+    let host = pk.try_into().map_err(|_| hbb_common::anyhow::anyhow!("Invalid host identity"))?;
+    let seed = sk.0[..32].try_into().map_err(|_| hbb_common::anyhow::anyhow!("Invalid host seed"))?;
+    let (offer, pending) = hdobby_pq::offer(local_id, host, seed)
+        .map_err(|e| hbb_common::anyhow::anyhow!(e))?;
     msg_out.set_signed_id(SignedId {
         id: sign::sign(
             &IdPk {
                 id: local_id.to_owned(),
-                pk: Bytes::from(our_pk_b.0.to_vec()),
+                pk: Bytes::from(offer),
                 ..Default::default()
             }
-            .write_to_bytes()
-            .unwrap_or_default(),
+            .write_to_bytes()?,
             &sk,
         )
         .into(),
@@ -234,15 +236,12 @@ pub(crate) async fn secure_stream(
             let bytes = res?;
             if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
                 if let Some(message::Union::PublicKey(pk)) = msg_in.union {
-                    if pk.asymmetric_value.len() == box_::PUBLICKEYBYTES {
-                        stream.set_key(tcp::Encrypt::decode(
-                            &pk.symmetric_value,
-                            &pk.asymmetric_value,
-                            &our_sk_b,
-                        )?);
-                    } else {
-                        bail!("Handshake failed: invalid public sign key length from peer");
+                    if !pk.symmetric_value.is_empty() {
+                        bail!("Legacy session keys are not accepted");
                     }
+                    let keys = pending.finish(&pk.asymmetric_value)
+                        .map_err(|e| hbb_common::anyhow::anyhow!(e))?;
+                    crate::pq_session::confirm(stream, keys, true).await?;
                 } else {
                     bail!("Handshake failed: invalid message type");
                 }
@@ -269,6 +268,8 @@ pub async fn create_tcp_connection(
     if secure {
         let (sk, pk) = Config::get_key_pair();
         secure_stream(&mut stream, &Config::get_id(), &sk, &pk).await?;
+    } else if !matches!(&stream, Stream::DirectTls(_)) {
+        bail!("ID connections require the hybrid handshake");
     }
 
     #[cfg(target_os = "macos")]

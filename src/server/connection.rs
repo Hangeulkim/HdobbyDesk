@@ -1326,7 +1326,9 @@ impl Connection {
         let mut last_recv_time = Instant::now();
         if let Some(mut forward) = self.port_forward_socket.take() {
             log::info!("Running port forwarding loop");
-            self.stream.set_raw();
+            if matches!(&self.stream, hbb_common::Stream::DirectTls(_)) {
+                self.stream.set_raw();
+            }
             let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
             loop {
                 tokio::select! {
@@ -1345,7 +1347,7 @@ impl Connection {
                     res = forward.next() => {
                         if let Some(res) = res {
                             last_recv_time = Instant::now();
-                            self.stream.send_bytes(res?.into()).await?;
+                            self.stream.send_raw(res?.to_vec()).await?;
                         } else {
                             bail!("Forward reset by the peer");
                         }

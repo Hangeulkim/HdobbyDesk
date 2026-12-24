@@ -75,6 +75,28 @@ async fn authenticated_loopback_roundtrip_has_no_plaintext_payload_on_wire() {
 }
 
 #[tokio::test]
+async fn hybrid_session_refuses_legacy_signed_offer() {
+    let (mut client, mut server) = streams().await;
+    let (authority_pk, authority_sk) = sign::gen_keypair();
+    let (host_pk, host_sk) = sign::gen_keypair();
+    let signed_peer = proof(PEER, &host_pk, &authority_sk);
+    let (legacy_pk, _) = sign::gen_keypair();
+    let mut msg = Message::new();
+    msg.set_signed_id(hbb_common::message_proto::SignedId {
+        id: proof(PEER, &legacy_pk, &host_sk).into(),
+        ..Default::default()
+    });
+    server.send(&msg).await.unwrap();
+    assert!(
+        Client::secure_connection(PEER, signed_peer, &encode64(authority_pk.0), &mut client)
+            .await
+            .is_err()
+    );
+    assert!(!client.is_secured());
+    assert!(server.next_timeout(30).await.is_none());
+}
+
+#[tokio::test]
 async fn client_rejects_missing_authority_and_wrong_identity_before_sending() {
     for variant in 0..3 {
         let (mut client, mut server) = streams().await;
@@ -154,4 +176,32 @@ async fn missing_host_identity_fails_before_sending() {
     assert!(secure_stream(&mut server, PEER, &[], &[]).await.is_err());
     assert!(!server.is_secured());
     assert!(client.next_timeout(30).await.is_none());
+}
+
+#[tokio::test]
+async fn login_waits_for_authenticated_key_confirmation() {
+    let (mut client, mut server) = streams().await;
+    let (host_pk, host_sk) = sign::gen_keypair();
+    let task =
+        tokio::spawn(async move { secure_stream(&mut server, PEER, &host_sk.0, &host_pk.0).await });
+    let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+    let hello = Message::parse_from_bytes(&bytes).unwrap();
+    let signed = sign::verify(&hello.signed_id().id, &host_pk).unwrap();
+    let identity = IdPk::parse_from_bytes(&signed).unwrap();
+    let (ct, keys, _) = hdobby_pq::respond(PEER, &host_pk.0, &identity.pk).unwrap();
+    let mut msg = Message::new();
+    msg.set_public_key(PublicKey {
+        asymmetric_value: ct.into(),
+        ..Default::default()
+    });
+    client.send(&msg).await.unwrap();
+    use hbb_common::sodiumoxide::crypto::secretbox::Key;
+    client
+        .set_session_keys(Key(*keys.send), Key(*keys.receive))
+        .unwrap();
+    client
+        .send_raw(b"not a key confirmation".to_vec())
+        .await
+        .unwrap();
+    assert!(task.await.unwrap().is_err());
 }
