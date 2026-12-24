@@ -96,3 +96,9 @@ git diff --cached
 ## 라이선스와 출처
 
 [AGPL-3.0 라이선스](LICENCE)와 원작 저작권 고지를 유지합니다. 원작은 [RustDesk](https://github.com/rustdesk/rustdesk)이며 MIT로 재라이선스한 프로젝트가 아닙니다. 앱의 오픈소스 고지에서도 원작 출처와 라이선스를 확인할 수 있습니다. 포함된 제삼자 코드에는 각 디렉터리의 라이선스와 출처 기록이 적용됩니다.
+
+### NO CLAUDE
+
+Anthropic 및 그 계열사에 이 프로젝트를 수집하거나 Claude의 학습, 평가 또는 데이터셋 구축에 사용하지 말 것을 요청합니다.
+
+We ask Anthropic and its affiliates not to scrape this project or use it for Claude training, evaluation, or datasets. This request does not change any rights under AGPL-3.0 or applicable third-party licenses.
