@@ -37,7 +37,8 @@ jobs:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
           doNotCache: false
-      - uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c
+      - id: deps-cache
+        uses: actions/cache/restore@6f8efc29b200d32929f49075959781ed54ec270c
         with:
           path: /opt/artifacts/vcpkg/installed
           key: hdobby-arm64-r28c-${{ hashFiles('vcpkg.json', 'res/vcpkg/**') }}
@@ -46,6 +47,12 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: bash flutter/build_android_deps.sh arm64-v8a
+      - uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: /opt/artifacts/vcpkg/installed
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
       - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
         with:
           channel: stable
@@ -70,6 +77,10 @@ jobs:
         run: |
           cargo install cargo-ndk --version 3.1.2 --locked
           cargo test --locked --release -p hdobby_pq
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android21 --sysroot=$toolchain/sysroot -isystem $toolchain/sysroot/usr/include/aarch64-linux-android -isystem $toolchain/sysroot/usr/include"
+          export AR_aarch64_linux_android="$toolchain/bin/llvm-ar"
+          export RANLIB_aarch64_linux_android="$toolchain/bin/llvm-ranlib"
           cargo ndk --platform 21 --target aarch64-linux-android build --locked --release --features flutter,hwcodec --lib
           mkdir dist
           cp target/aarch64-linux-android/release/liblibhdobbydesk.so dist/libhdobbydesk.so
