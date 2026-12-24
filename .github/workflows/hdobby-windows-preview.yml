@@ -65,6 +65,12 @@ jobs:
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
         with:
           version: '15.0.6'
+      - name: Ensure Flutter can extract the Windows SDK
+        run: |
+          if (!(Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE) { throw "unzip installation failed" }
+          }
       - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
         with:
           flutter-version: '3.24.5'
