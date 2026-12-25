@@ -918,12 +918,16 @@ async fn handle(data: Data, stream: &mut Connection) {
                     Config::set_id(&value);
                 } else if name == "temporary-password" {
                     password::update_temporary_password();
-                } else if name == "permanent-password" {
+                } else if name == "permanent-password" || name == "change-permanent-password" {
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");
                         updated = false;
+                    } else if name == "change-permanent-password" {
+                        updated = serde_json::from_str::<(String, String)>(&value)
+                            .map(|(old, new)| crate::ui_interface::apply_password_change(&old, &new))
+                            .unwrap_or(false);
                     } else {
-                        updated = Config::set_permanent_password(&value);
+                        updated = crate::ui_interface::apply_password_change("", &value);
                     }
                     // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
                     // distinguish "accepted by daemon" vs "IPC send succeeded" without
@@ -1638,12 +1642,22 @@ pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
 }
 
 async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
+    send_password_change("permanent-password", v).await
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn change_password_with_ack(current: String, password: String) -> ResultType<bool> {
+    let value = serde_json::to_string(&(current, password))?;
+    send_password_change("change-permanent-password", value).await
+}
+
+async fn send_password_change(name: &str, v: String) -> ResultType<bool> {
     // The daemon ACK/NACK is expected quickly since it applies the config in-process.
     let ms_timeout = 1_000;
     let mut c = connect(ms_timeout, "").await?;
-    c.send_config("permanent-password", v).await?;
+    c.send_config(name, v).await?;
     if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
-        if name2 == "permanent-password" {
+        if name2 == name {
             let v = v.trim();
             let ok = v == "Y";
             if ok {

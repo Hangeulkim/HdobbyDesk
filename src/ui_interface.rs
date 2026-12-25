@@ -642,16 +642,20 @@ pub fn is_local_permanent_password_set() -> bool {
 }
 
 pub fn set_permanent_password_with_result(password: String) -> bool {
+    change_permanent_password(String::new(), password)
+}
+
+pub(crate) fn change_permanent_password(current: String, password: String) -> bool {
     if config::Config::is_disable_change_permanent_password() {
         return false;
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        return config::Config::set_permanent_password(&password);
+        return apply_password_change(&current, &password);
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        match crate::ipc::set_permanent_password_with_ack(password) {
+        match crate::ipc::change_password_with_ack(current, password) {
             Ok(ok) => ok,
             Err(err) => {
                 log::warn!("Failed to set permanent password via IPC: {err}");
@@ -659,6 +663,41 @@ pub fn set_permanent_password_with_result(password: String) -> bool {
             }
         }
     }
+}
+
+// Called by the process owning the password, including for legacy IPC writes.
+pub(crate) fn apply_password_change(current: &str, next: &str) -> bool {
+    static WRITE: Mutex<()> = Mutex::new(());
+    let Ok(_lock) = WRITE.lock() else { return false };
+    if Config::is_disable_change_permanent_password() || next.len() > config::ENCRYPT_MAX_LEN {
+        return false;
+    }
+    let (stored, salt) = Config::get_local_permanent_password_storage_and_salt();
+    let (stored, salt, preset) = if stored.is_empty() {
+        let (value, salt) = Config::get_preset_password_storage_and_salt();
+        (value, salt, true)
+    } else {
+        (stored, salt, false)
+    };
+    let allowed = if stored.is_empty() {
+        current.is_empty() && !next.is_empty()
+    } else if current.is_empty() {
+        false
+    } else {
+        let (usable, hash) = if preset {
+            (config::preset_permanent_password_storage_is_usable_for_auth(&stored, &salt),
+             if salt.is_empty() { None } else { config::decode_preset_password_h1_from_storage(&stored) })
+        } else {
+            (config::local_permanent_password_storage_is_usable_for_auth(&stored, &salt),
+             config::decode_permanent_password_h1_from_storage(&stored))
+        };
+        usable && match hash {
+            Some(expected) => !salt.is_empty() && hbb_common::sodiumoxide::utils::memcmp(
+                &config::compute_permanent_password_h1(current, &salt), &expected),
+            None => hbb_common::sodiumoxide::utils::memcmp(current.as_bytes(), stored.as_bytes()),
+        }
+    };
+    allowed && Config::set_permanent_password(next)
 }
 
 #[inline]

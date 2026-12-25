@@ -1363,6 +1363,9 @@ class HdobbydeskImpl {
     throw UnimplementedError("mainUpdateTemporaryPassword");
   }
 
+  Future<bool> mainChangePermanentPassword(
+      {required String current, required String password, dynamic hint}) async => false;
+
   Future<bool> mainSetPermanentPasswordWithResult(
       {required String password, dynamic hint}) {
     throw UnimplementedError("mainSetPermanentPasswordWithResult");
