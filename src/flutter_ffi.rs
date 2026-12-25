@@ -1397,6 +1397,20 @@ pub fn main_get_peer_option(id: String, key: String) -> String {
 }
 
 /// Called on the normal FRB worker. Creates local host identity only after an explicit UI action.
+pub fn main_host_pq_fingerprint() -> hbb_common::anyhow::Result<String> {
+    #[cfg(target_os = "windows")]
+    if is_installed() {
+        return crate::ipc::get_service_config("pq-fingerprint")?
+            .ok_or_else(|| hbb_common::anyhow::anyhow!("Host service unavailable"));
+    }
+    crate::pq_session::host_fingerprint()
+}
+
+pub fn main_pair_pq_host(peer: String, fingerprint: String) -> hbb_common::anyhow::Result<bool> {
+    crate::pq_session::enroll(peer.trim(), &fingerprint)?;
+    Ok(true)
+}
+
 pub fn main_prepare_direct_tls_identity() -> hbb_common::anyhow::Result<String> {
     #[cfg(target_os = "ios")]
     hbb_common::bail!("iPhone supports controlling another host only");

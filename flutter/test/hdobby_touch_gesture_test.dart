@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common/widgets/gestures.dart';
 
 void main() {
-  test('finger drift is filtered while pen corrections are preserved', () {
+  test('pen lift and finger drift keep the local contact point', () {
     final down = TapDownDetails(localPosition: const Offset(40, 80));
     for (final kind in [
       PointerDeviceKind.touch,
@@ -17,7 +17,7 @@ void main() {
         globalPosition: const Offset(73, 112),
       );
       expect(DirectTapTracker().resolve(down, up, Duration.zero),
-          kind == PointerDeviceKind.touch ? down.localPosition : up.localPosition);
+          down.localPosition);
     }
   });
 
@@ -33,6 +33,7 @@ void main() {
     expect(tap(66, 700).dx, 66);
     expect(tap(67, 750, PointerDeviceKind.stylus).dx, 67);
     expect(tap(70, 850, PointerDeviceKind.stylus).dx, 70);
+    expect(tap(71, 870, PointerDeviceKind.stylus).dx, 71);
     tracker.reset();
     expect(tap(71, 900, PointerDeviceKind.stylus).dx, 71);
   });

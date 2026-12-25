@@ -85,6 +85,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
             delegate: SliverChildListDelegate([
           if (!bind.isCustomClient() && !isIOS) _buildRemoteIDTextField(),
           const HdobbyDirectPairingButton(),
+          const PqPairingButton(),
         ])),
         SliverFillRemaining(
           hasScrollBody: true,

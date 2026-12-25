@@ -15,6 +15,12 @@ class DirectTapTracker {
   Offset resolve(TapDownDetails? down, TapUpDetails up, Duration now) {
     final finger = up.kind == PointerDeviceKind.touch;
     final start = down?.localPosition ?? up.localPosition;
+    // A pen tip can move on lift-off. Never snap it to a preceding tap.
+    if (up.kind == PointerDeviceKind.stylus ||
+        up.kind == PointerDeviceKind.invertedStylus) {
+      reset();
+      return start;
+    }
     final drift = (up.localPosition - start).distance;
     final position = drift <= (finger ? 8.0 : 1.0) ? start : up.localPosition;
     final last = _last;

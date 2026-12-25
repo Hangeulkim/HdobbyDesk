@@ -51,6 +51,10 @@ class EventToUI_Texture implements EventToUI {
 }
 
 class HdobbydeskImpl {
+  Future<String> mainHostPqFingerprint({dynamic hint}) =>
+      Future.error(UnsupportedError('Native apps only'));
+  Future<bool> mainPairPqHost({required String peer, required String fingerprint, dynamic hint}) =>
+      Future.error(UnsupportedError('Native apps only'));
   Future<String> mainPrepareDirectTlsIdentity({dynamic hint}) => Future.error(
       UnsupportedError('Use the native app to prepare direct TLS'));
   Future<String> mainInspectDirectTlsPairing(

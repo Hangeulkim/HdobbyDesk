@@ -315,7 +315,7 @@ index a8e6b6c..f19044c 100644
 +    pub fn set_session_keys(&mut self, send: Key, receive: Key) -> ResultType<()> {
 +        let cipher = Some(tcp::Encrypt::directional(send, receive));
 +        match self {
-+            Stream::Tcp(s) => s.2 = cipher,
++            Stream::Tcp(s) | Stream::DirectTls(s) => s.2 = cipher,
 +            Stream::WebSocket(s) => s.encrypt = cipher,
 +            _ => crate::bail!("Unsupported hybrid session transport"),
 +        }

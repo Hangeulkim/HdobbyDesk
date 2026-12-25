@@ -1326,9 +1326,7 @@ impl Connection {
         let mut last_recv_time = Instant::now();
         if let Some(mut forward) = self.port_forward_socket.take() {
             log::info!("Running port forwarding loop");
-            if matches!(&self.stream, hbb_common::Stream::DirectTls(_)) {
-                self.stream.set_raw();
-            }
+            // Preserve authenticated frame boundaries on both transports.
             let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
             loop {
                 tokio::select! {

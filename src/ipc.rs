@@ -887,6 +887,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                     value = Some(Config::get_unlock_pin());
                 } else if name == "trusted-devices" {
                     value = Some(Config::get_trusted_devices_json());
+                } else if name == "pq-fingerprint" {
+                    value = crate::pq_session::host_fingerprint().ok();
                 } else if name == "direct-tls-pairing-code" {
                     #[cfg(target_os = "windows")]
                     {

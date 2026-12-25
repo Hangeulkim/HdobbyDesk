@@ -197,10 +197,7 @@ async fn connect_and_login(
             },
         }
     }
-    // ID sessions require authenticated frame boundaries even for tunneled bytes.
-    if matches!(&stream, Stream::DirectTls(_)) {
-        stream.set_raw();
-    }
+    // Preserve authenticated frame boundaries on both transports.
     if !buffer.is_empty() {
         stream.send_raw(buffer).await?;
     }

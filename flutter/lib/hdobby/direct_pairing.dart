@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hdobby_input/hdobby_input.dart';
 
 import '../common.dart';
@@ -52,6 +53,104 @@ class HdobbyDirectPairingButton extends StatelessWidget {
           onClose: () => Navigator.of(dialogContext).pop(),
         ),
       ),
+    );
+  }
+}
+
+class PqPairingButton extends StatelessWidget {
+  const PqPairingButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (isWeb) return const SizedBox.shrink();
+    final ko = hdobbyLanguage(context).startsWith('ko');
+    final title = ko ? '기기 지문 등록 (PQ)' : 'PQ pairing';
+    return TextButton.icon(
+      icon: const Icon(Icons.fingerprint),
+      label: Text(title),
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (_) => _PairingDialog(ko: ko, title: title),
+      ),
+    );
+  }
+}
+
+class _PairingDialog extends StatefulWidget {
+  final bool ko;
+  final String title;
+  const _PairingDialog({required this.ko, required this.title});
+
+  @override
+  State<_PairingDialog> createState() => _PairingDialogState();
+}
+
+class _PairingDialogState extends State<_PairingDialog> {
+  final peer = TextEditingController();
+  final pin = TextEditingController();
+  bool checked = false;
+  bool busy = false;
+  String? status;
+  late final host = bind.mainHostPqFingerprint();
+
+  @override
+  void dispose() {
+    peer.dispose();
+    pin.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    setState(() => busy = true);
+    try {
+      await bind.mainPairPqHost(peer: peer.text.trim(), fingerprint: pin.text.trim());
+      if (mounted) setState(() => status = widget.ko ? '등록했습니다.' : 'Paired.');
+    } catch (e) {
+      if (mounted) setState(() => status = e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ko = widget.ko;
+    void reset(String _) => setState(() { checked = false; status = null; });
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!isIOS && !bind.isOutgoingOnly()) ...[
+            Text(ko ? '이 기기의 공개 지문' : 'This device’s public fingerprint'),
+            FutureBuilder<String>(future: host, builder: (_, snap) {
+              final value = snap.data;
+              if (value == null) return Text(snap.error?.toString() ?? '…');
+              return Row(children: [
+                Expanded(child: SelectableText(value)),
+                IconButton(icon: const Icon(Icons.copy), tooltip: ko ? '복사' : 'Copy',
+                    onPressed: () => Clipboard.setData(ClipboardData(text: value))),
+              ]);
+            }),
+            const Divider(),
+          ],
+          Text(ko ? '상대 기기 화면에서 지문을 확인하세요. 서버에서 받은 값은 사용하지 마세요. 직접 IP는 인증서도 등록하세요.'
+              : 'Check the fingerprint on the host itself. Never use one supplied by the server. Direct IP also requires certificate pairing.'),
+          TextField(controller: peer, enabled: !busy, onChanged: reset,
+              decoration: InputDecoration(labelText: ko ? '접속할 ID 또는 주소 (포트 포함)' : 'Peer ID or exact address with port')),
+          TextField(controller: pin, enabled: !busy, onChanged: reset, maxLines: 3,
+              decoration: InputDecoration(labelText: ko ? '상대 기기 지문 64자리' : 'Host fingerprint (64 hex digits)')),
+          CheckboxListTile(contentPadding: EdgeInsets.zero, value: checked,
+              title: Text(ko ? '상대 기기에서 직접 확인했습니다' : 'Verified on the host'),
+              onChanged: busy ? null : (v) => setState(() => checked = v == true)),
+          if (status != null) Text(status!),
+        ],
+      ))),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(ko ? '닫기' : 'Close')),
+        FilledButton(onPressed: checked && !busy ? save : null, child: Text(ko ? '등록' : 'Pair')),
+      ],
     );
   }
 }

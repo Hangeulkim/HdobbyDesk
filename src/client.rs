@@ -271,9 +271,10 @@ impl Client {
             // Validate trust before DNS or TCP. Missing pairing cannot start an insecure session.
             let trust = hbb_common::direct_tls::PeerTrust::from_pairing_code(&pairing)?;
             let endpoint = hbb_common::direct_tls::endpoint(peer)?;
-            let stream = hbb_common::direct_tls::connect(&endpoint, trust, CONNECT_TIMEOUT).await?;
+            let mut stream = hbb_common::direct_tls::connect(&endpoint, trust, CONNECT_TIMEOUT).await?;
+            crate::pq_session::direct_client(&mut stream, peer).await?;
             return Ok((
-                (stream, true, None, None, "TLS 1.3"),
+                (stream, true, None, None, "TLS 1.3 + X-Wing"),
                 (0, String::new()),
                 false,
             ));
@@ -785,6 +786,10 @@ impl Client {
         }
         let (ct, keys, fingerprint) = hdobby_pq::respond(peer_id, &peer_pk, &identity.pk)
             .map_err(|e| anyhow!(e))?;
+        #[cfg(not(test))]
+        crate::pq_session::verify(peer_id, &fingerprint)?;
+        #[cfg(test)]
+        let _ = fingerprint;
         let mut msg_out = Message::new();
         msg_out.set_public_key(PublicKey {
             asymmetric_value: ct.into(),
@@ -792,10 +797,6 @@ impl Client {
         });
         timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
         crate::pq_session::confirm(conn, keys, false).await?;
-        #[cfg(not(test))]
-        crate::pq_session::pin(&rs_pk.0, peer_id, &fingerprint)?;
-        #[cfg(test)]
-        let _ = fingerprint;
         Ok(Some(peer_pk.to_vec()))
     }
 

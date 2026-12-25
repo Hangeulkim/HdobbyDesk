@@ -14,6 +14,7 @@ mod tests {
             let (msg, pending) = offer("unit", &HOST, &SEED).unwrap();
             assert_eq!(msg.len(), OFFER_LEN);
             let (ct, client, pin) = respond("unit", &HOST, &msg).unwrap();
+            assert_eq!(pin, fingerprint(&SEED).unwrap());
             assert_eq!(ct.len(), RESPONSE_LEN);
             let server = pending.finish(&ct).unwrap();
             assert!(client.send == server.receive && client.receive == server.send);
@@ -59,7 +60,7 @@ use x_wing::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const VERSION: &[u8] = b"HdobbyDesk/ID/XWing06/MLDSA65/XSalsa20Poly1305/v1";
+const VERSION: &[u8] = b"HdobbyDesk/ID/XWing06/MLDSA65/XSalsa20Poly1305/v2";
 const VK: usize = 1952;
 const SIG: usize = 3309;
 const KEM: usize = x_wing::ENCAPSULATION_KEY_SIZE;
@@ -86,12 +87,20 @@ fn context(id: &str, host: &[u8; 32]) -> Sha256 {
         .chain_update(id.as_bytes())
 }
 
-pub fn offer(id: &str, host: &[u8; 32], identity_seed: &[u8; 32]) -> Result<(Vec<u8>, Pending)> {
+fn signing_key(identity_seed: &[u8; 32]) -> Result<SigningKey<MlDsa65>> {
     let mut seed = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(None, identity_seed)
         .expand(b"HdobbyDesk/ML-DSA-65/host/v1", &mut seed[..])
         .map_err(|_| "identity derivation")?;
-    let signer = SigningKey::<MlDsa65>::new_from_slice(&seed[..]).map_err(|_| "identity seed")?;
+    SigningKey::<MlDsa65>::new_from_slice(&seed[..]).map_err(|_| "identity seed")
+}
+
+pub fn fingerprint(seed: &[u8; 32]) -> Result<[u8; 32]> {
+    Ok(Sha256::digest(signing_key(seed)?.verifying_key().to_bytes()).into())
+}
+
+pub fn offer(id: &str, host: &[u8; 32], identity_seed: &[u8; 32]) -> Result<(Vec<u8>, Pending)> {
+    let signer = signing_key(identity_seed)?;
     let secret = DecapsulationKeyRejectNonContrib::generate();
     let mut bytes = Vec::with_capacity(OFFER_LEN);
     bytes.extend_from_slice(VERSION);

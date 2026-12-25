@@ -268,7 +268,9 @@ pub async fn create_tcp_connection(
     if secure {
         let (sk, pk) = Config::get_key_pair();
         secure_stream(&mut stream, &Config::get_id(), &sk, &pk).await?;
-    } else if !matches!(&stream, Stream::DirectTls(_)) {
+    } else if matches!(&stream, Stream::DirectTls(_)) {
+        crate::pq_session::direct_host(&mut stream).await?;
+    } else {
         bail!("ID connections require the hybrid handshake");
     }
 

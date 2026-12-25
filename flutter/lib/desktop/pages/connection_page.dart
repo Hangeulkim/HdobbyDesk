@@ -280,6 +280,7 @@ class _ConnectionPageState extends State<ConnectionPage>
             ).marginOnly(top: 22),
             SizedBox(height: 12),
             HdobbyDirectPairingButton(),
+          const PqPairingButton(),
             Divider().paddingOnly(right: 12),
             Expanded(child: PeerTabPage()),
           ],
