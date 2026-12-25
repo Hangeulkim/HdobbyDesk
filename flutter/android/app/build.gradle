@@ -138,6 +138,21 @@ flutter {
     source '../..'
 }
 
+if (System.getenv("HDOBBY_SEPARATE") == "true") {
+    tasks.register("checkPreviewInputs") {
+        doLast {
+            ["jniLibs/arm64-v8a/libhdobbydesk.so",
+             "jniLibs/arm64-v8a/libc++_shared.so",
+             "java/io/flutter/plugins/GeneratedPluginRegistrant.java"].each { path ->
+                if (!file("src/main/$path").isFile()) {
+                    throw new GradleException("Missing preview input: $path")
+                }
+            }
+        }
+    }
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn("checkPreviewInputs") }
+}
+
 dependencies {
     androidTestImplementation 'androidx.core:core-ktx:1.13.1'
     implementation 'com.google.protobuf:protobuf-javalite:3.20.1'

@@ -129,6 +129,23 @@ class MainActivity : FlutterActivity() {
         flutterMethodChannel.setMethodCallHandler { call, result ->
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                "install_signed_update" -> {
+                    val ok = runCatching {
+                        val file = java.io.File(call.arguments as String).canonicalFile
+                        require(file.parentFile?.parentFile == java.io.File(cacheDir, "hdobby-releases").canonicalFile)
+                        val next = requireNotNull(packageManager.getPackageArchiveInfo(file.path, 0))
+                        require(next.packageName == packageName)
+                        require(next.versionCode > packageManager.getPackageInfo(packageName, 0).versionCode)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this, "$packageName.hdobby.clipboard", file)
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        true
+                    }.getOrDefault(false)
+                    result.success(ok)
+                }
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

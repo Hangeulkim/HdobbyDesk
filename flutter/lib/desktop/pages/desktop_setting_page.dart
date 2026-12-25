@@ -1,3 +1,4 @@
+import '../../hdobby/updates.dart';
 import 'package:hdobby_input/hdobby_input.dart';
 import '../../hdobby/about.dart';
 import 'dart:async';
@@ -490,7 +491,7 @@ class _GeneralState extends State<_General> {
   Widget other() {
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
-    final showAutoUpdate = isWindows && bind.mainIsInstalled();
+    final showAutoUpdate = (isWindows || isMacOS) && !bind.isCustomClient();
     final children = <Widget>[
       if (!isWeb && !incomingOnly)
         _OptionCheckBox(context, 'Confirm before closing multiple tabs',
@@ -555,13 +556,19 @@ class _GeneralState extends State<_General> {
           'Check for software update on startup',
           kOptionEnableCheckUpdate,
           isServer: false,
+          update: (_) {
+            scheduleReleaseCheck();
+            setState(() {});
+          },
         ),
       if (showAutoUpdate)
         _OptionCheckBox(
           context,
           'Auto update',
           kOptionAllowAutoUpdate,
-          isServer: true,
+          isServer: false,
+          enabled: mainGetLocalBoolOptionSync(kOptionEnableCheckUpdate),
+          update: (_) => scheduleReleaseCheck(),
         ),
       if (isWindows && !outgoingOnly)
         _OptionCheckBox(

@@ -1,3 +1,4 @@
+import '../../hdobby/updates.dart';
 import '../../hdobby/about.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -601,12 +602,24 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           ]),
           onToggle: (bool toValue) async {
             await mainSetLocalBoolOption(kOptionEnableCheckUpdate, toValue);
+            if (isAndroid) scheduleReleaseCheck();
             setState(() => _checkUpdateOnStartup = toValue);
           },
         ),
       );
     }
 
+    if (isAndroid && !bind.isCustomClient() && _checkUpdateOnStartup) {
+      enhancementsTiles.add(SettingsTile.switchTile(
+        initialValue: mainGetLocalBoolOptionSync(kOptionAllowAutoUpdate),
+        title: Text(translate('Auto update')),
+        onToggle: (value) async {
+          await mainSetLocalBoolOption(kOptionAllowAutoUpdate, value);
+          scheduleReleaseCheck();
+          if (mounted) setState(() {});
+        },
+      ));
+    }
     enhancementsTiles.add(
       SettingsTile.switchTile(
         initialValue: _showTerminalExtraKeys,

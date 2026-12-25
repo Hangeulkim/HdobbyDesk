@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'hdobby/updates.dart';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -136,7 +137,7 @@ Future<void> initEnv(String appType) async {
 void runMainApp(bool startService) async {
   // register uni links
   await initEnv(kAppTypeMain);
-  checkUpdate();
+  if (!isWeb && (isWindows || isMacOS) && !bind.isCustomClient()) scheduleReleaseCheck();
   // trigger connection status updater
   await bind.mainCheckConnectStatus();
   if (startService) {
@@ -180,7 +181,7 @@ void runMainApp(bool startService) async {
 
 void runMobileApp() async {
   await initEnv(kAppTypeMain);
-  checkUpdate();
+  if (!isWeb && isAndroid && !bind.isCustomClient()) scheduleReleaseCheck();
   if (isAndroid) androidChannelInit();
   if (isAndroid) platformFFI.syncAndroidServiceAppDirConfigPath();
   draggablePositions.load();
