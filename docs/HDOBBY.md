@@ -99,6 +99,7 @@ RUST_LOG=info flutter_rust_bridge_codegen \
   --llvm-compiler-opts='-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk'
 cd flutter
 flutter assemble --output=build/hdobby-macos \
+  -dDartObfuscation=true -dSplitDebugInfo=build/private-symbols/macos-arm64 \
   -dTargetPlatform=darwin -dBuildMode=release -dDarwinArchs=arm64 \
   -dTargetFile=lib/main.dart -dTreeShakeIcons=false \
   release_macos_bundle_flutter_assets

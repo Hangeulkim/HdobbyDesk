@@ -84,3 +84,7 @@ libsciter.dylib
 *.apk
 *.ipa
 flutter/web/
+*.symbols
+**/private-symbols/
+**/split-debug-info/
+**/outputs/mapping/

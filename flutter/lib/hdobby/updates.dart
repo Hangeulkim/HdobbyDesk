@@ -12,7 +12,7 @@ import '../consts.dart';
 import 'release_manifest.dart';
 
 const _releases = 'https://github.com/Hangeulkim/HdobbyDesk/releases/latest';
-const _build = 2154;
+const _build = 2155;
 HttpClient? _client;
 Timer? _timer;
 

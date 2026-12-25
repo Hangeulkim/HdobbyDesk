@@ -123,6 +123,8 @@ android {
             applicationIdSuffix ".clipboardtest"
         }
         release {
+            minifyEnabled true
+            shrinkResources true
             if (System.getenv("HDOBBY_SEPARATE") == "true") {
                 applicationIdSuffix ".pqpreview"
             }
@@ -136,6 +138,17 @@ android {
 
 flutter {
     source '../..'
+}
+
+// Direct Gradle builds and Flutter CLI builds must use the same release policy.
+// Keep the reverse mapping outside assets, including for unsigned preview builds.
+afterEvaluate {
+    tasks.matching { it.name == "compileFlutterBuildRelease" }.configureEach { task ->
+        task.dartObfuscation = true
+        if (!task.splitDebugInfo) {
+            task.splitDebugInfo = new File(project.buildDir, "private-symbols/${flutterVersionCode}/android").absolutePath
+        }
+    }
 }
 
 if (System.getenv("HDOBBY_SEPARATE") == "true") {

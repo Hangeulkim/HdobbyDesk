@@ -14,7 +14,7 @@ using System.Threading;
 class UserInstaller {
     const string Name = "HdobbyDesk";
     const string Exe = "hdobbydesk.exe";
-    const int Build = 2154;
+    const int Build = 2155;
     static bool Same(string a, string b) {
         return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }

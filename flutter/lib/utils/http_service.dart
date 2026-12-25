@@ -33,10 +33,9 @@ class HttpService {
     }
 
     String headersJson = jsonEncode(headers);
-    String methodName = method.toString().split('.').last;
     await bind.mainHttpRequest(
         url: url.toString(),
-        method: methodName.toLowerCase(),
+        method: method.name,
         body: body,
         header: headersJson);
 

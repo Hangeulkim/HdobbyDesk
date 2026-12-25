@@ -16,4 +16,4 @@ if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
 fi
 # Use this checkout and the caller's selected toolchain/signing configuration.
 # Do not patch a shared Flutter SDK or use another developer's source directory.
-flutter build ipa --release "$@"
+flutter build ipa --release --obfuscate --split-debug-info=build/private-symbols/ios "$@"
