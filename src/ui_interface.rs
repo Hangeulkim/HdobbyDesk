@@ -642,20 +642,20 @@ pub fn is_local_permanent_password_set() -> bool {
 }
 
 pub fn set_permanent_password_with_result(password: String) -> bool {
-    change_permanent_password(String::new(), password)
+    change_permanent_password(String::new(), password, String::new())
 }
 
-pub(crate) fn change_permanent_password(current: String, password: String) -> bool {
+pub(crate) fn change_permanent_password(current: String, password: String, recovery: String) -> bool {
     if config::Config::is_disable_change_permanent_password() {
         return false;
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        return apply_password_change(&current, &password);
+        return apply_password_change(&current, &password, &recovery);
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        match crate::ipc::change_password_with_ack(current, password) {
+        match crate::ipc::change_password_with_ack(current, password, recovery) {
             Ok(ok) => ok,
             Err(err) => {
                 log::warn!("Failed to set permanent password via IPC: {err}");
@@ -666,7 +666,7 @@ pub(crate) fn change_permanent_password(current: String, password: String) -> bo
 }
 
 // Called by the process owning the password, including for legacy IPC writes.
-pub(crate) fn apply_password_change(current: &str, next: &str) -> bool {
+pub(crate) fn apply_password_change(current: &str, next: &str, recovery: &str) -> bool {
     static WRITE: Mutex<()> = Mutex::new(());
     let Ok(_lock) = WRITE.lock() else { return false };
     if Config::is_disable_change_permanent_password() || next.len() > config::ENCRYPT_MAX_LEN {
@@ -697,7 +697,51 @@ pub(crate) fn apply_password_change(current: &str, next: &str) -> bool {
             None => hbb_common::sodiumoxide::utils::memcmp(current.as_bytes(), stored.as_bytes()),
         }
     };
-    allowed && Config::set_permanent_password(next)
+    let path = Config::file().with_extension("recovery");
+    let old = std::fs::read(&path).unwrap_or_default();
+    let recover = !preset && !next.is_empty() && is_recovery_code(current)
+        && config::decode_permanent_password_h1_from_storage(&stored)
+            .map(|h| matches_recovery(&old, &h, current)).unwrap_or(false);
+    if !allowed && !recover { return false; }
+    if next.is_empty() {
+        if !Config::set_permanent_password("") { return false; }
+        let _ = std::fs::remove_file(path);
+        return true;
+    }
+    if !is_recovery_code(recovery) || current == recovery || next == recovery ||
+        next.chars().count() < 8 || next.trim() != next { return false; }
+    let salt = Config::get_salt();
+    let h = config::compute_permanent_password_h1(next, &salt);
+    let verifier = recovery_verifier(&h, recovery);
+    if matches_recovery(&old, &h, current) || path.is_dir() { return false; }
+    // Write the new verifier before committing. It is bound to the new password.
+    let temp = path.with_extension("recovery.new");
+    if std::fs::write(&temp, verifier).is_err() { return false; }
+    if std::fs::rename(&temp, &path).is_err() {
+        let _ = std::fs::remove_file(temp);
+        return false;
+    }
+    if Config::set_permanent_password(next) { return true; }
+    if old.len() == 32 {
+        let _ = std::fs::write(path, old);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+    false
+}
+
+fn is_recovery_code(code: &str) -> bool {
+    code.len() == 64 && code.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn recovery_verifier(h: &[u8; 32], code: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::new().chain_update(b"HdobbyDesk/local-recovery/v1")
+        .chain_update(h).chain_update(code.as_bytes()).finalize().into()
+}
+
+fn matches_recovery(record: &[u8], h: &[u8; 32], code: &str) -> bool {
+    record.len() == 32 && hbb_common::sodiumoxide::utils::memcmp(record, &recovery_verifier(h, code))
 }
 
 #[inline]

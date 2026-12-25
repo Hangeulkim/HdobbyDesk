@@ -923,11 +923,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                         log::warn!("Changing permanent password is disabled");
                         updated = false;
                     } else if name == "change-permanent-password" {
-                        updated = serde_json::from_str::<(String, String)>(&value)
-                            .map(|(old, new)| crate::ui_interface::apply_password_change(&old, &new))
+                        updated = serde_json::from_str::<(String, String, String)>(&value)
+                            .map(|(old, new, code)| crate::ui_interface::apply_password_change(&old, &new, &code))
                             .unwrap_or(false);
                     } else {
-                        updated = crate::ui_interface::apply_password_change("", &value);
+                        updated = false;
                     }
                     // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
                     // distinguish "accepted by daemon" vs "IPC send succeeded" without
@@ -1646,8 +1646,8 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
 }
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn change_password_with_ack(current: String, password: String) -> ResultType<bool> {
-    let value = serde_json::to_string(&(current, password))?;
+pub async fn change_password_with_ack(current: String, password: String, recovery: String) -> ResultType<bool> {
+    let value = serde_json::to_string(&(current, password, recovery))?;
     send_password_change("change-permanent-password", value).await
 }
 

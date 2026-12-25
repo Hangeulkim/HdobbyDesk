@@ -1364,7 +1364,7 @@ class HdobbydeskImpl {
   }
 
   Future<bool> mainChangePermanentPassword(
-      {required String current, required String password, dynamic hint}) async => false;
+      {required String current, required String password, required String recovery, dynamic hint}) async => false;
 
   Future<bool> mainSetPermanentPasswordWithResult(
       {required String password, dynamic hint}) {

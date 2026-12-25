@@ -1920,8 +1920,8 @@ pub fn main_set_permanent_password_with_result(password: String) -> bool {
     ui_interface::set_permanent_password_with_result(password)
 }
 
-pub fn main_change_permanent_password(current: String, password: String) -> bool {
-    ui_interface::change_permanent_password(current, password)
+pub fn main_change_permanent_password(current: String, password: String, recovery: String) -> bool {
+    ui_interface::change_permanent_password(current, password, recovery)
 }
 
 pub fn main_get_fingerprint() -> String {
