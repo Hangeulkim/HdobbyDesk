@@ -1,4 +1,5 @@
 import '../../hdobby/updates.dart';
+import '../../hdobby/settings_dialog.dart';
 import 'package:hdobby_input/hdobby_input.dart';
 import '../../hdobby/about.dart';
 import 'dart:async';
@@ -550,6 +551,8 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
+      if (!isWeb && !bind.isCustomClient())
+        _SubButton(transferTitle, () => transferSettings(context)),
       if (!isWeb && !bind.isCustomClient())
         _OptionCheckBox(
           context,

@@ -767,7 +767,15 @@ class _PasswordWidgetState extends State<PasswordWidget> {
       hintText: translate(widget.hintText ?? 'Enter your password'),
       controller: widget.controller,
       prefixIcon: DialogTextField.kPasswordIcon,
-      suffixIcon: IconButton(
+      suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(icon: const Icon(Icons.paste), tooltip: translate('Paste'),
+          onPressed: () async {
+            final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+            if (mounted && text != null && text.length <= (widget.maxLength ?? 128)) {
+              widget.controller.text = text;
+            }
+          }),
+        IconButton(
         icon: Icon(
             // Based on passwordVisible state choose the icon
             _passwordVisible ? Icons.visibility : Icons.visibility_off,
@@ -778,7 +786,7 @@ class _PasswordWidgetState extends State<PasswordWidget> {
             _passwordVisible = !_passwordVisible;
           });
         },
-      ),
+      )]),
       obscureText: !_passwordVisible,
       errorText: widget.errorText,
       focusNode: _focusNode,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../hdobby/direct_pairing.dart';
+import '../../hdobby/secrets.dart';
 import 'dart:io';
 import 'dart:convert';
 
@@ -902,7 +903,47 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 }
 
+Future<bool> confirmRecoveryCode(BuildContext context, String code, bool ko) async {
+  bool saved = false;
+  bool revealed = false;
+  return await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => StatefulBuilder(builder: (context, refresh) => AlertDialog(
+      title: Text(ko ? '복구 코드 보관' : 'Save your recovery code'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(ko ? '이 기기에서 비밀번호를 잊으면 이 코드로 새 비밀번호를 설정할 수 있습니다. 안전한 곳에 따로 보관하세요. 저장에 성공하면 이전 코드는 만료됩니다.'
+            : 'Use this code on this device to reset a forgotten password. Store it separately. Saving invalidates the previous code.'),
+          const SizedBox(height: 12),
+          if (revealed) SelectableText(code, style: const TextStyle(fontFamily: 'monospace')),
+          Wrap(children: [
+            TextButton.icon(onPressed: () => refresh(() => revealed = !revealed),
+              icon: Icon(revealed ? Icons.visibility_off : Icons.visibility),
+              label: Text(ko ? (revealed ? '숨기기' : '코드 보기') : (revealed ? 'Hide' : 'Show code'))),
+            TextButton.icon(onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: code));
+              showToast(ko ? '복사했습니다.' : 'Copied');
+            }, icon: const Icon(Icons.copy), label: Text(ko ? '복사' : 'Copy')),
+          ]),
+          Text(ko ? '클립보드 기록이나 동기화에 주의하세요.' : 'Beware of clipboard history and sync.'),
+          CheckboxListTile(contentPadding: EdgeInsets.zero, value: saved,
+            title: Text(ko ? '복구 코드를 보관했습니다' : 'I saved the recovery code'),
+            onChanged: (v) => refresh(() => saved = v == true)),
+        ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(ko ? '취소' : 'Cancel')),
+        FilledButton(onPressed: saved ? () => Navigator.pop(context, true) : null,
+          child: Text(ko ? '비밀번호 저장' : 'Save password')),
+      ],
+    )),
+  ) ?? false;
+}
+
 void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
+  final previous = TextEditingController();
+  final ko = Platform.localeName.startsWith('ko');
+  var busy = false;
   final p0 = TextEditingController(text: "");
   final p1 = TextEditingController(text: "");
   var errMsg0 = "";
@@ -927,14 +968,47 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       : (presetPassword ? translate('preset-password-in-use-tip') : '');
   final showStatusTipOnMobile =
       statusTip.isNotEmpty && !isDesktop && !isWebDesktop;
+  final needsCurrent = permanentPasswordSet || localPasswordSet;
 
   gFFI.dialogManager.show((setState, close, context) {
     updateCanSubmit() {
       canSubmit = p0.text.trim().isNotEmpty || p1.text.trim().isNotEmpty;
     }
 
+    Future<bool> save(String pass) async {
+      if (busy) return false;
+      final current = previous.text.trim();
+      if (needsCurrent && current.isEmpty) {
+        setState(() => errMsg0 = ko ? '현재 비밀번호 또는 복구 코드를 입력하세요.' : 'Enter the current password or recovery code.');
+        return false;
+      }
+      busy = true;
+      try {
+        final code = pass.isEmpty ? '' : randomRecoveryCode();
+        if (code.isNotEmpty && !await confirmRecoveryCode(context, code, ko)) return false;
+        if (!context.mounted || pass.isNotEmpty && (p0.text.trim() != pass || p1.text.trim() != pass)) return false;
+        return await bind.mainChangePermanentPassword(
+            current: current, password: pass, recovery: code);
+      } catch (_) {
+        return false;
+      } finally {
+        busy = false;
+      }
+    }
+
+    void fill(String value) {
+      if (value.isEmpty || utf8.encode(value).length > maxLength) return;
+      p0.text = value;
+      p1.text = value;
+      rxPass.value = value;
+      setState(() {
+        errMsg0 = errMsg1 = '';
+        updateCanSubmit();
+      });
+    }
+
     submit() async {
-      if (!canSubmit) {
+      if (!canSubmit || busy) {
         return;
       }
       setState(() {
@@ -959,10 +1033,12 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         });
         return;
       }
-      final ok = await bind.mainSetPermanentPasswordWithResult(password: pass);
+      if (pass.isEmpty) return;
+      final ok = await save(pass);
+      if (!context.mounted) return;
       if (!ok) {
         setState(() {
-          errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
+          errMsg0 = ko ? '저장되지 않았습니다. 현재 비밀번호나 복구 코드를 확인하세요.' : 'Not saved. Check your current password or recovery code.';
         });
         return;
       }
@@ -982,9 +1058,39 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 500),
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (needsCurrent)
+              TextField(
+                controller: previous, obscureText: true, autocorrect: false,
+                enableSuggestions: false, autofocus: true,
+                decoration: InputDecoration(
+                  labelText: ko ? '현재 비밀번호 또는 복구 코드' : 'Current password or recovery code',
+                  suffixIcon: IconButton(icon: const Icon(Icons.paste), tooltip: translate('Paste'),
+                    onPressed: () async {
+                      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+                      if (context.mounted && text != null) previous.text = text.trim();
+                    }),
+                ),
+              ),
+            Wrap(children: [
+              TextButton.icon(icon: const Icon(Icons.casino_outlined),
+                label: Text(ko ? '랜덤 생성' : 'Generate'),
+                onPressed: () => fill(randomPassword())),
+              IconButton(icon: const Icon(Icons.copy), tooltip: translate('Copy'),
+                onPressed: p0.text.isEmpty ? null : () async {
+                  await Clipboard.setData(ClipboardData(text: p0.text));
+                  showToast(translate('Copied'));
+                }),
+              IconButton(icon: const Icon(Icons.paste), tooltip: translate('Paste'),
+                onPressed: () async {
+                  final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+                  if (context.mounted && text != null) fill(text.trim());
+                }),
+            ]),
+            Text(ko ? '생성한 비밀번호를 비밀번호 관리자에 보관하세요. 복사하면 클립보드에 남을 수 있습니다.' : 'Save the password in your password manager. Copies may stay in clipboard history.',
+              style: const TextStyle(fontSize: 12)),
             SizedBox(
               height: showStatusTipOnMobile ? 0.0 : 6.0,
             ),
@@ -997,7 +1103,9 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                         labelText: translate('Password'),
                         errorText: errMsg0.isNotEmpty ? errMsg0 : null),
                     controller: p0,
-                    autofocus: true,
+                    autofocus: !needsCurrent,
+                    enableSuggestions: false,
+                    autocorrect: false,
                     onChanged: (value) {
                       rxPass.value = value.trim();
                       setState(() {
@@ -1072,7 +1180,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                   }).toList(),
                 ))
           ],
-        ),
+        )),
       ),
       actions: (() {
         final cancelButton = dialogButton(
@@ -1089,8 +1197,8 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
               errMsg0 = "";
               errMsg1 = "";
             });
-            final ok =
-                await bind.mainSetPermanentPasswordWithResult(password: "");
+            final ok = await save("");
+            if (!context.mounted) return;
             if (!ok) {
               setState(() {
                 errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';

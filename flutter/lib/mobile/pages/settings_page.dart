@@ -1,4 +1,5 @@
 import '../../hdobby/updates.dart';
+import '../../hdobby/settings_dialog.dart';
 import '../../hdobby/about.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -593,6 +594,11 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
         }));
 
     if (!bind.isCustomClient()) {
+      enhancementsTiles.add(SettingsTile(
+        title: Text(transferTitle),
+        trailing: const Icon(Icons.content_copy),
+        onPressed: (ctx) => transferSettings(ctx),
+      ));
       enhancementsTiles.add(
         SettingsTile.switchTile(
           initialValue: _checkUpdateOnStartup,
