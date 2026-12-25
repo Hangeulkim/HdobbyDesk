@@ -786,17 +786,13 @@ impl Client {
         }
         let (ct, keys, fingerprint) = hdobby_pq::respond(peer_id, &peer_pk, &identity.pk)
             .map_err(|e| anyhow!(e))?;
-        #[cfg(not(test))]
-        crate::pq_session::verify(peer_id, &fingerprint)?;
-        #[cfg(test)]
-        let _ = fingerprint;
         let mut msg_out = Message::new();
         msg_out.set_public_key(PublicKey {
             asymmetric_value: ct.into(),
             ..Default::default()
         });
         timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
-        crate::pq_session::confirm(conn, keys, false).await?;
+        crate::pq_session::confirm(conn, keys, Some((peer_id, fingerprint))).await?;
         Ok(Some(peer_pk.to_vec()))
     }
 

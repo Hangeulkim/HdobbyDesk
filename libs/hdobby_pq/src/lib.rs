@@ -60,17 +60,17 @@ use x_wing::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const VERSION: &[u8] = b"HdobbyDesk/ID/XWing06/MLDSA65/XSalsa20Poly1305/v2";
+const VERSION: &[u8] = b"HdobbyDesk/ID/XWing06/MLDSA65/XSalsa20Poly1305/v3";
 const VK: usize = 1952;
 const SIG: usize = 3309;
 const KEM: usize = x_wing::ENCAPSULATION_KEY_SIZE;
 pub const OFFER_LEN: usize = VERSION.len() + KEM + VK + SIG;
 pub const RESPONSE_LEN: usize = x_wing::CIPHERTEXT_SIZE;
-pub const CLIENT_FINISHED: &[u8] = b"hdobby-pq-v1/client/finished";
-pub const SERVER_FINISHED: &[u8] = b"hdobby-pq-v1/server/finished";
+pub const SERVER_FINISHED: &[u8] = b"hdobby-pq-v3/server/finished";
 
 type Result<T> = std::result::Result<T, &'static str>;
 pub struct Keys {
+    binding: [u8; 32],
     pub send: Zeroizing<[u8; 32]>,
     pub receive: Zeroizing<[u8; 32]>,
 }
@@ -159,5 +159,67 @@ fn derive(
     hk.expand(b"host to client", &mut down[..])
         .map_err(|_| "downstream key")?;
     let (send, receive) = if server { (down, up) } else { (up, down) };
-    Ok(Keys { send, receive })
+    Ok(Keys { send, receive, binding: salt.into() })
+}
+
+// The fingerprint covers the complete public identity, including the optional
+// platform key. Removing or substituting either key changes the pinned value.
+pub fn device_pin(ml: &[u8; 32], platform: &[u8]) -> [u8; 32] {
+    Sha256::new().chain_update(b"HdobbyDesk/device/v3").chain_update(ml)
+        .chain_update(platform).finalize().into()
+}
+
+impl Keys {
+    fn challenge(&self, host: bool, pin: &[u8; 32]) -> [u8; 32] {
+        Sha256::new().chain_update(b"HdobbyDesk/proof/v3")
+            .chain_update([host as u8]).chain_update(self.binding)
+            .chain_update(pin).finalize().into()
+    }
+
+    pub fn prove(&self, host: bool, seed: &[u8; 32], platform: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
+        let signer = signing_key(seed)?;
+        let vk = signer.verifying_key().to_bytes();
+        let pin = device_pin(&Sha256::digest(&vk).into(), platform);
+        let challenge = self.challenge(host, &pin);
+        let sig: Signature<MlDsa65> = signer.try_sign(&challenge).map_err(|_| "device signing")?;
+        let mut proof = Vec::from(vk.as_slice());
+        proof.extend_from_slice(&sig.encode());
+        proof.extend_from_slice(platform);
+        Ok((proof, challenge))
+    }
+
+    pub fn verify_device(&self, host: bool, proof: &[u8]) -> Result<([u8; 32], [u8; 32])> {
+        if proof.len() != VK + SIG && proof.len() != VK + SIG + 65 + 64 {
+            return Err("invalid device proof length");
+        }
+        let (vk, rest) = proof.split_at(VK);
+        let (sig, extra) = rest.split_at(SIG);
+        let (platform, signature) = extra.split_at(if extra.is_empty() { 0 } else { 65 });
+        let ml = Sha256::digest(vk).into();
+        let pin = device_pin(&ml, platform);
+        let challenge = self.challenge(host, &pin);
+        let key = VerifyingKey::<MlDsa65>::new_from_slice(vk).map_err(|_| "device identity")?;
+        let signed = Signature::<MlDsa65>::try_from(sig).map_err(|_| "device signature")?;
+        key.verify(&challenge, &signed).map_err(|_| "invalid device proof")?;
+        if !platform.is_empty() {
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, platform)
+                .verify(&challenge, signature).map_err(|_| "invalid platform proof")?;
+        }
+        Ok((pin, ml))
+    }
+}
+
+#[test]
+fn device_proof_is_session_and_role_bound() {
+    let (offer_bytes, pending) = offer("peer", &[1; 32], &[2; 32]).unwrap();
+    let (ct, client, _) = respond("peer", &[1; 32], &offer_bytes).unwrap();
+    let host = pending.finish(&ct).unwrap();
+    let (proof, _) = client.prove(false, &[3; 32], &[]).unwrap();
+    let expected = device_pin(&fingerprint(&[3; 32]).unwrap(), &[]);
+    assert_eq!(host.verify_device(false, &proof).unwrap().0, expected);
+    assert!(host.verify_device(true, &proof).is_err());
+    let (_, next, _) = respond("peer", &[1; 32], &offer_bytes).unwrap();
+    assert!(next.verify_device(false, &proof).is_err());
+    let (other, _) = client.prove(false, &[4; 32], &[]).unwrap();
+    assert_ne!(host.verify_device(false, &other).unwrap().0, expected);
 }

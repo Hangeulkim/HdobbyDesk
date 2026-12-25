@@ -882,7 +882,7 @@ _connectDialog(
         await bind.sessionGetRemember(sessionId: sessionId) ?? false;
     if (peerId.isNotEmpty) {
       try {
-        directPairing =
+        directPairing = await bind.mainHasPqPairing(peer: peerId) ||
             (await bind.mainGetDirectTlsPairing(peer: peerId)).isNotEmpty;
       } catch (_) {
         directPairing = false;
@@ -893,7 +893,7 @@ _connectDialog(
             sessionId: sessionId, name: 'hdobby-direct-remember-password')
         : '';
     rememberPassword =
-        alreadyRemembered || (directPairing && preference.toUpperCase() != 'N');
+        preference.toUpperCase() != 'N' && (alreadyRemembered || directPairing);
   }
   var rememberAccount = false;
   if (canRememberAccount && osUsernameController != null) {

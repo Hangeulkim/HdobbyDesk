@@ -3920,6 +3920,7 @@ version = "0.1.0"
 dependencies = [
  "hkdf",
  "ml-dsa",
+ "ring",
  "sha2",
  "x-wing",
  "zeroize",
@@ -4031,6 +4032,7 @@ dependencies = [
  "winapi 0.3.9",
  "windows 0.61.1",
  "windows-service",
+ "windows-sys 0.61.2",
  "winit",
  "winreg 0.11.0",
  "winres",

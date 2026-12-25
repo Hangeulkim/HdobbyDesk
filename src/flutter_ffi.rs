@@ -1406,8 +1406,29 @@ pub fn main_host_pq_fingerprint() -> hbb_common::anyhow::Result<String> {
     crate::pq_session::host_fingerprint()
 }
 
-pub fn main_pair_pq_host(peer: String, fingerprint: String) -> hbb_common::anyhow::Result<bool> {
-    crate::pq_session::enroll(peer.trim(), &fingerprint)?;
+pub fn main_controller_pq_fingerprint() -> hbb_common::anyhow::Result<String> {
+    crate::pq_session::host_fingerprint()
+}
+
+pub fn main_has_pq_pairing(peer: String) -> bool {
+    crate::pq_session::paired(peer.trim())
+}
+
+pub fn main_pair_pq_host(peer: String, fingerprint: String, controller: String) -> hbb_common::anyhow::Result<bool> {
+    let pin = controller.trim().to_ascii_lowercase();
+    if !pin.is_empty() && (pin.len() != 64 || !pin.bytes().all(|v| v.is_ascii_hexdigit())) {
+        hbb_common::bail!("Invalid controller fingerprint");
+    }
+    if !peer.trim().is_empty() || !fingerprint.trim().is_empty() || pin.is_empty() {
+        crate::pq_session::enroll(peer.trim(), &fingerprint)?;
+    }
+    if !pin.is_empty() {
+        let key = crate::pq_session::client_slot(&pin);
+        set_option(key.clone(), "Y".to_owned());
+        if config::Config::get_option(&key) != "Y" {
+            hbb_common::bail!("Could not authorize the controller");
+        }
+    }
     Ok(true)
 }
 

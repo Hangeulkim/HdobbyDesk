@@ -214,8 +214,8 @@ pub(crate) async fn secure_stream(
     let sk = sign::SecretKey(sk_);
     let mut msg_out = Message::new();
     let host = pk.try_into().map_err(|_| hbb_common::anyhow::anyhow!("Invalid host identity"))?;
-    let seed = sk.0[..32].try_into().map_err(|_| hbb_common::anyhow::anyhow!("Invalid host seed"))?;
-    let (offer, pending) = hdobby_pq::offer(local_id, host, seed)
+    let seed = crate::pq_session::local_seed()?;
+    let (offer, pending) = hdobby_pq::offer(local_id, host, &seed)
         .map_err(|e| hbb_common::anyhow::anyhow!(e))?;
     msg_out.set_signed_id(SignedId {
         id: sign::sign(
@@ -241,7 +241,7 @@ pub(crate) async fn secure_stream(
                     }
                     let keys = pending.finish(&pk.asymmetric_value)
                         .map_err(|e| hbb_common::anyhow::anyhow!(e))?;
-                    crate::pq_session::confirm(stream, keys, true).await?;
+                    crate::pq_session::confirm(stream, keys, None).await?;
                 } else {
                     bail!("Handshake failed: invalid message type");
                 }

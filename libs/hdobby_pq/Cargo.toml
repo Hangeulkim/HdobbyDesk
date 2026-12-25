@@ -11,3 +11,4 @@ ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "z
 hkdf = "0.12.4"
 sha2 = "0.10"
 zeroize = "1.8"
+ring = "0.17.14"

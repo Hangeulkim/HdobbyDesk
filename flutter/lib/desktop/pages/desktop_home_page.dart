@@ -104,6 +104,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         ),
       if (!isOutgoingOnly) buildPasswordBoard(context),
       if (isIncomingOnly) const HdobbyDirectPairingButton(),
+      if (isIncomingOnly) const PqPairingButton(),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),

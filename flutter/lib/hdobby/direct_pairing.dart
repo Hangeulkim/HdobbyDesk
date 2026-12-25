@@ -88,6 +88,9 @@ class _PairingDialog extends StatefulWidget {
 class _PairingDialogState extends State<_PairingDialog> {
   final peer = TextEditingController();
   final pin = TextEditingController();
+  final other = TextEditingController();
+  bool authorize = false;
+  late final controller = bind.mainControllerPqFingerprint();
   bool checked = false;
   bool busy = false;
   String? status;
@@ -97,13 +100,16 @@ class _PairingDialogState extends State<_PairingDialog> {
   void dispose() {
     peer.dispose();
     pin.dispose();
+    other.dispose();
     super.dispose();
   }
 
   Future<void> save() async {
     setState(() => busy = true);
     try {
-      await bind.mainPairPqHost(peer: peer.text.trim(), fingerprint: pin.text.trim());
+      final inbound = other.text.trim().isEmpty ? pin.text.trim() : other.text.trim();
+      await bind.mainPairPqHost(peer: peer.text.trim(), fingerprint: pin.text.trim(),
+          controller: authorize ? inbound : '');
       if (mounted) setState(() => status = widget.ko ? '등록했습니다.' : 'Paired.');
     } catch (e) {
       if (mounted) setState(() => status = e.toString());
@@ -122,8 +128,16 @@ class _PairingDialogState extends State<_PairingDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          FutureBuilder<String>(future: controller, builder: (_, snap) {
+            final value = snap.data;
+            if (value == null) return Text(snap.error?.toString() ?? '…');
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(ko ? '이 기기의 접속자 지문' : 'This controller’s fingerprint'),
+              SelectableText(value),
+            ]);
+          }),
           if (!isIOS && !bind.isOutgoingOnly()) ...[
-            Text(ko ? '이 기기의 공개 지문' : 'This device’s public fingerprint'),
+            Text(ko ? '이 기기의 호스트 지문' : 'This host’s fingerprint'),
             FutureBuilder<String>(future: host, builder: (_, snap) {
               final value = snap.data;
               if (value == null) return Text(snap.error?.toString() ?? '…');
@@ -141,6 +155,13 @@ class _PairingDialogState extends State<_PairingDialog> {
               decoration: InputDecoration(labelText: ko ? '접속할 ID 또는 주소 (포트 포함)' : 'Peer ID or exact address with port')),
           TextField(controller: pin, enabled: !busy, onChanged: reset, maxLines: 3,
               decoration: InputDecoration(labelText: ko ? '상대 기기 지문 64자리' : 'Host fingerprint (64 hex digits)')),
+          if (!isIOS && !bind.isOutgoingOnly()) ...[
+            CheckboxListTile(contentPadding: EdgeInsets.zero, value: authorize,
+                title: Text(ko ? '상대 기기에서 이 기기로 접속 허용' : 'Allow this peer to connect here'),
+                onChanged: busy ? null : (v) => setState(() { authorize = v == true; checked = false; status = null; })),
+            if (authorize) TextField(controller: other, enabled: !busy, onChanged: reset, maxLines: 3,
+                decoration: InputDecoration(labelText: ko ? '상대 접속자 지문 (같으면 비우기)' : 'Controller fingerprint if different')),
+          ],
           CheckboxListTile(contentPadding: EdgeInsets.zero, value: checked,
               title: Text(ko ? '상대 기기에서 직접 확인했습니다' : 'Verified on the host'),
               onChanged: busy ? null : (v) => setState(() => checked = v == true)),

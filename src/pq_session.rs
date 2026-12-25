@@ -3,34 +3,71 @@ use hbb_common::{
     anyhow::anyhow, bail, config::CONNECT_TIMEOUT, sodiumoxide::crypto::secretbox, timeout,
     ResultType, Stream,
 };
-use hdobby_pq::{Keys, CLIENT_FINISHED, SERVER_FINISHED};
+use hdobby_pq::{Keys, SERVER_FINISHED};
 
-pub(crate) async fn confirm(stream: &mut Stream, keys: Keys, host: bool) -> ResultType<()> {
+#[cfg(all(windows, not(test)))]
+#[path = "pq_platform.rs"]
+mod platform;
+
+fn platform_key() -> ResultType<Vec<u8>> {
+    #[cfg(all(windows, not(test)))]
+    return Ok(platform::Platform::open()?.public.to_vec());
+    #[cfg(any(not(windows), test))]
+    Ok(Vec::new())
+}
+
+fn proof(keys: &Keys, host: bool) -> ResultType<Vec<u8>> {
+    let public = platform_key()?;
+    let (mut bytes, _challenge) = keys.prove(host, &local_seed()?, &public).map_err(|e| anyhow!(e))?;
+    #[cfg(all(windows, not(test)))]
+    bytes.extend_from_slice(&platform::Platform::open()?.sign(&_challenge)?);
+    Ok(bytes)
+}
+
+async fn receive(stream: &mut Stream) -> ResultType<Vec<u8>> {
+    let bytes = timeout(CONNECT_TIMEOUT, stream.next()).await?
+        .ok_or_else(|| anyhow!("Peer closed during device authentication"))??;
+    Ok(bytes.to_vec())
+}
+
+pub(crate) async fn confirm(stream: &mut Stream, keys: Keys, peer: Option<(&str, [u8; 32])>) -> ResultType<()> {
     stream.set_session_keys(secretbox::Key(*keys.send), secretbox::Key(*keys.receive))?;
-    let (local, remote) = if host {
-        (SERVER_FINISHED, CLIENT_FINISHED)
+    if let Some((name, offered)) = peer {
+        let remote = receive(stream).await?;
+        let (pin, ml) = keys.verify_device(true, &remote).map_err(|e| anyhow!(e))?;
+        if ml != offered { bail!("Host proof does not match the signed offer"); }
+        verify(name, &pin)?;
+        timeout(CONNECT_TIMEOUT, stream.send_raw(proof(&keys, false)?)).await??;
+        if receive(stream).await? != SERVER_FINISHED {
+            bail!("Device authorization failed");
+        }
     } else {
-        (CLIENT_FINISHED, SERVER_FINISHED)
-    };
-    if !host {
-        timeout(CONNECT_TIMEOUT, stream.send_raw(local.to_vec())).await??;
-    }
-    let bytes = timeout(CONNECT_TIMEOUT, stream.next())
-        .await?
-        .ok_or_else(|| anyhow!("Peer closed during key confirmation"))??;
-    if bytes.as_ref() != remote {
-        bail!("Hybrid session key confirmation failed");
-    }
-    if host {
-        timeout(CONNECT_TIMEOUT, stream.send_raw(local.to_vec())).await??;
+        timeout(CONNECT_TIMEOUT, stream.send_raw(proof(&keys, true)?)).await??;
+        let remote = receive(stream).await?;
+        let (pin, _) = keys.verify_device(false, &remote).map_err(|e| anyhow!(e))?;
+        #[cfg(not(test))]
+        if Config::get_option(&client_slot(&hex(&pin))) != "Y" {
+            bail!("Controller fingerprint is not authorized on this host");
+        }
+        #[cfg(test)]
+        verify("fixture", &pin)?;
+        timeout(CONNECT_TIMEOUT, stream.send_raw(SERVER_FINISHED.to_vec())).await??;
     }
     Ok(())
+}
+
+pub(crate) fn client_slot(pin: &str) -> String {
+    format!("pq-controller-{pin}")
 }
 
 use hbb_common::config::{Config, LocalConfig};
 use sha2::{Digest, Sha256};
 
-fn local_seed() -> ResultType<[u8; 32]> {
+#[cfg(test)]
+pub(crate) fn local_seed() -> ResultType<[u8; 32]> { Ok([19; 32]) }
+
+#[cfg(not(test))]
+pub(crate) fn local_seed() -> ResultType<[u8; 32]> {
     let (sk, _) = Config::get_key_pair();
     sk.get(..32).and_then(|v| v.try_into().ok()).ok_or_else(|| anyhow!("Missing host identity"))
 }
@@ -40,12 +77,17 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn host_fingerprint() -> ResultType<String> {
-    Ok(hex(&hdobby_pq::fingerprint(&local_seed()?).map_err(|e| anyhow!(e))?))
+    let ml = hdobby_pq::fingerprint(&local_seed()?).map_err(|e| anyhow!(e))?;
+    Ok(hex(&hdobby_pq::device_pin(&ml, &platform_key()?)))
 }
 
 // Separate namespace: never silently promote legacy first-use pins.
 fn slot(peer: &str) -> String {
     format!("verified-pq-{}", hex(&Sha256::digest(peer.as_bytes())))
+}
+
+pub(crate) fn paired(peer: &str) -> bool {
+    LocalConfig::get_option_from_file(&slot(peer)).len() == 64
 }
 
 pub(crate) fn enroll(peer: &str, value: &str) -> ResultType<()> {
@@ -68,7 +110,10 @@ pub(crate) fn enroll(peer: &str, value: &str) -> ResultType<()> {
 }
 
 pub(crate) fn verify(peer: &str, actual: &[u8; 32]) -> ResultType<()> {
+    #[cfg(not(test))]
     let expected = LocalConfig::get_option_from_file(&slot(peer));
+    #[cfg(test)]
+    let expected = if matches!(peer, "fixture" | "local-test-peer") { host_fingerprint()? } else { String::new() };
     verify_expected(&expected, actual)
 }
 
@@ -80,7 +125,7 @@ fn verify_expected(expected: &str, actual: &[u8; 32]) -> ResultType<()> {
 }
 
 // Dedicated context inside TLS. No ID registration or server credentials needed.
-const DIRECT: &str = "HdobbyDesk/direct-tls/v2";
+const DIRECT: &str = "HdobbyDesk/direct-tls/v3";
 
 pub(crate) async fn direct_host(stream: &mut Stream) -> ResultType<()> {
     let (offer, pending) = hdobby_pq::offer(DIRECT, &[0; 32], &local_seed()?).map_err(|e| anyhow!(e))?;
@@ -88,16 +133,15 @@ pub(crate) async fn direct_host(stream: &mut Stream) -> ResultType<()> {
     let response = timeout(CONNECT_TIMEOUT, stream.next()).await?
         .ok_or_else(|| anyhow!("Missing direct response"))??;
     let keys = pending.finish(&response).map_err(|e| anyhow!(e))?;
-    confirm(stream, keys, true).await
+    confirm(stream, keys, None).await
 }
 
 pub(crate) async fn direct_client(stream: &mut Stream, peer: &str) -> ResultType<()> {
     let offer = timeout(CONNECT_TIMEOUT, stream.next()).await?
         .ok_or_else(|| anyhow!("Missing direct offer"))??;
     let (response, keys, pin) = hdobby_pq::respond(DIRECT, &[0; 32], &offer).map_err(|e| anyhow!(e))?;
-    verify(peer, &pin)?;
     timeout(CONNECT_TIMEOUT, stream.send_raw(response)).await??;
-    confirm(stream, keys, false).await
+    confirm(stream, keys, Some((peer, pin))).await
 }
 
 #[test]
