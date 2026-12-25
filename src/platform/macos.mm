@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #include <Security/Authorization.h>
+#include <Security/Security.h>
+#include <cstring>
 #include <Security/AuthorizationTags.h>
 
 #include <CoreGraphics/CoreGraphics.h>
@@ -905,5 +907,84 @@ extern "C" bool MacSetPrivacyMode(bool on) {
 
     } else {
         return TurnOffPrivacyModeInternal();
+    }
+}
+
+// Data Protection Keychain isolates this item by the signed app's access group.
+// Keychain failures must not trigger generation of a software replacement.
+static SecKeyRef hdobbyDeviceKey() {
+    if (@available(macOS 10.15, *)) {
+        NSData *tag = [@"com.hdobby.hdobbydesk.peerproof.v3" dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *query = @{
+            (id)kSecClass: (id)kSecClassKey,
+            (id)kSecAttrKeyClass: (id)kSecAttrKeyClassPrivate,
+            (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
+            (id)kSecAttrApplicationTag: tag,
+            (id)kSecUseDataProtectionKeychain: @YES,
+            (id)kSecReturnRef: @YES
+        };
+        CFTypeRef item = nullptr;
+        OSStatus status = SecItemCopyMatching((CFDictionaryRef)query, &item);
+        if (status == errSecSuccess && item) {
+            SecKeyRef key = (SecKeyRef)item;
+            CFDictionaryRef attrs = SecKeyCopyAttributes(key);
+            const void *token = attrs ? CFDictionaryGetValue(attrs, kSecAttrTokenID) : nullptr;
+            bool enclave = token && CFEqual(token, kSecAttrTokenIDSecureEnclave);
+            if (attrs) CFRelease(attrs);
+            if (enclave) return key;
+            CFRelease(key);
+            return nullptr;
+        }
+        if (status != errSecItemNotFound) return nullptr;
+        SecAccessControlRef acl = SecAccessControlCreateWithFlags(
+            nullptr, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAccessControlPrivateKeyUsage, nullptr);
+        if (!acl) return nullptr;
+        NSDictionary *params = @{
+            (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
+            (id)kSecAttrKeySizeInBits: @256,
+            (id)kSecAttrTokenID: (id)kSecAttrTokenIDSecureEnclave,
+            (id)kSecUseDataProtectionKeychain: @YES,
+            (id)kSecPrivateKeyAttrs: @{
+                (id)kSecAttrIsPermanent: @YES,
+                (id)kSecAttrApplicationTag: tag,
+                (id)kSecAttrAccessControl: (id)acl
+            }
+        };
+        SecKeyRef key = SecKeyCreateRandomKey((CFDictionaryRef)params, nullptr);
+        CFRelease(acl);
+        return key;
+    }
+    return nullptr;
+}
+
+extern "C" size_t hdobby_enclave(const uint8_t *input, size_t size, uint8_t *output, size_t capacity) {
+    if (!output || (size && (!input || size != 32))) return 0;
+    static std::mutex provision;
+    std::lock_guard<std::mutex> guard(provision);
+    @autoreleasepool {
+        SecKeyRef key = hdobbyDeviceKey();
+        if (!key) return 0;
+        CFDataRef data = nullptr;
+        if (size == 0) {
+            SecKeyRef pub = SecKeyCopyPublicKey(key);
+            if (pub) {
+                data = SecKeyCopyExternalRepresentation(pub, nullptr);
+                CFRelease(pub);
+            }
+        } else {
+            CFDataRef message = CFDataCreate(nullptr, input, (CFIndex)size);
+            if (message) {
+                data = SecKeyCreateSignature(key, kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
+                                             message, nullptr);
+                CFRelease(message);
+            }
+        }
+        CFRelease(key);
+        if (!data) return 0;
+        size_t count = (size_t)CFDataGetLength(data);
+        if (count <= capacity) std::memcpy(output, CFDataGetBytePtr(data), count);
+        CFRelease(data);
+        return count <= capacity ? count : 0;
     }
 }

@@ -8,18 +8,21 @@ use hdobby_pq::{Keys, SERVER_FINISHED};
 #[cfg(all(windows, not(test)))]
 #[path = "pq_platform.rs"]
 mod platform;
+#[cfg(all(any(target_os = "android", target_os = "macos"), not(test)))]
+#[path = "pq_mobile.rs"]
+mod platform;
 
 fn platform_key() -> ResultType<Vec<u8>> {
-    #[cfg(all(windows, not(test)))]
+    #[cfg(all(any(windows, target_os = "android", target_os = "macos"), not(test)))]
     return Ok(platform::Platform::open()?.public.to_vec());
-    #[cfg(any(not(windows), test))]
+    #[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
     Ok(Vec::new())
 }
 
 fn proof(keys: &Keys, host: bool) -> ResultType<Vec<u8>> {
     let public = platform_key()?;
     let (mut bytes, _challenge) = keys.prove(host, &local_seed()?, &public).map_err(|e| anyhow!(e))?;
-    #[cfg(all(windows, not(test)))]
+    #[cfg(all(any(windows, target_os = "android", target_os = "macos"), not(test)))]
     bytes.extend_from_slice(&platform::Platform::open()?.sign(&_challenge)?);
     Ok(bytes)
 }

@@ -5,3 +5,4 @@
 
 # Keep rustls-platform-verifier classes for JNI
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+-keep class com.hdobby.hdobbydesk.DeviceProof { *; }
