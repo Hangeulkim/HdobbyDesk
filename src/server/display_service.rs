@@ -368,7 +368,7 @@ pub async fn update_get_sync_displays_on_login() -> ResultType<Vec<DisplayInfo>>
     tokio::task::spawn_blocking(|| -> ResultType<()> {
         static ATTACH: Mutex<()> = Mutex::new(());
         let _guard = ATTACH.lock().unwrap();
-        let displays = try_get_displays_add_amyuni_headless()?;
+        let displays = try_get_displays_add_virtual_headless()?;
         check_update_displays(&displays);
         Ok(())
     })
@@ -435,30 +435,26 @@ pub fn try_get_displays() -> ResultType<Vec<Display>> {
     try_get_displays_(false)
 }
 
-// We can't get full control of the virtual display if we use amyuni idd.
-// If we add a virtual display, we cannot remove it automatically.
-// So when using amyuni idd, we only add a virtual display for headless if it is required.
-// eg. when the client is connecting.
 #[inline]
 #[cfg(windows)]
-pub fn try_get_displays_add_amyuni_headless() -> ResultType<Vec<Display>> {
+pub fn try_get_displays_add_virtual_headless() -> ResultType<Vec<Display>> {
     try_get_displays_(true)
 }
 
 #[inline]
 #[cfg(windows)]
-pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> {
+pub fn try_get_displays_(add_virtual_headless: bool) -> ResultType<Vec<Display>> {
     let mut displays = Display::all()?;
 
-    if !add_amyuni_headless {
+    if !add_virtual_headless {
         return Ok(displays);
     }
     let missing = no_displays(&displays) && !has_active_monitor(&displays);
     if !super::headless_policy::should_attach(
-        add_amyuni_headless,
+        add_virtual_headless,
         virtual_display_manager::is_virtual_display_supported(),
         missing,
-        virtual_display_manager::amyuni_idd::get_monitor_count(),
+        virtual_display_manager::mtt_idd::get_monitor_count(),
     ) {
         return Ok(displays);
     }
@@ -476,7 +472,7 @@ pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> 
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    bail!("Virtual display not ready. Check the USB Mobile Monitor adapter and reconnect.")
+    bail!("Virtual display not ready. Check the Virtual Display Driver adapter and reconnect.")
 }
 
 #[cfg(windows)]

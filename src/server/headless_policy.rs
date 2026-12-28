@@ -17,6 +17,12 @@ pub fn provision(local_launch: bool, ready: bool, attempted: bool, elevated: boo
     }
 }
 
+// EnumDisplayDevices can return either the hardware ID or the instance path.
+pub fn is_mtt_adapter(id: &str) -> bool {
+    let id = id.trim_end_matches('\0').to_ascii_lowercase();
+    id == r"root\mttvdd" || id.starts_with(r"root\mttvdd\") || id == "mttvdd"
+}
+
 pub fn should_attach(
     login: bool,
     supported: bool,
@@ -33,6 +39,14 @@ pub fn allow_auto_resize(only_owned_virtual: bool, width: i32, height: i32) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_match_virtual_driver_hardware_ids() {
+        assert!(is_mtt_adapter("ROOT\\MttVDD\0\0"));
+        assert!(is_mtt_adapter(r"Root\MttVDD\0001"));
+        assert!(!is_mtt_adapter(r"ROOT\MttVDDOther"));
+        assert!(!is_mtt_adapter(r"PCI\VEN_1234"));
+    }
 
     #[test]
     fn setup_only_on_first_local_launch() {

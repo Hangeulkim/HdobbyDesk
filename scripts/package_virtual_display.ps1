@@ -4,21 +4,29 @@ $root = (Resolve-Path -LiteralPath $Bundle).Path
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $temp | Out-Null
 $zip = Join-Path $temp 'driver.zip'
-Invoke-WebRequest 'https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip' -OutFile $zip
-if ((Get-FileHash $zip).Hash -ne '629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51') {
-    throw 'Unexpected Amyuni archive'
+if (Test-Path -LiteralPath (Join-Path $root 'usbmmidd_v2')) {
+    throw 'Legacy driver detected. Build into a clean directory.'
 }
-Expand-Archive -LiteralPath $zip -DestinationPath $temp
-$src = Join-Path $temp 'usbmmidd_v2'
-$dest = Join-Path $root 'usbmmidd_v2'
-foreach ($file in 'usbmmidd.cat', 'x64\usbmmIdd.dll') {
+Invoke-WebRequest 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip' -OutFile $zip
+if ((Get-FileHash $zip).Hash -ne '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066') {
+    throw 'Unexpected Virtual Display Driver archive'
+}
+$src = Join-Path $temp 'driver'
+Expand-Archive -LiteralPath $zip -DestinationPath $src
+$license = Join-Path $src 'License.txt'
+Invoke-WebRequest 'https://raw.githubusercontent.com/VirtualDrivers/Virtual-Display-Driver/baae153a41ab5f2fae47a29268456116ecc12599/LICENSE' -OutFile $license
+if ((Get-FileHash $license).Hash -ne 'C2285C867DDC9B88F43B4F8FA2C77A9EEC66207166C1217B37353A2CCD62AC03') {
+    throw 'Unexpected MIT license'
+}
+$dest = Join-Path $root 'mttvdd'
+foreach ($file in 'MttVDD.cat', 'MttVDD.dll') {
     $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $src $file)
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike 'CN=Microsoft Windows Hardware Compatibility Publisher,*') {
-        throw "Invalid Microsoft driver signature for $file"
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike 'CN=SignPath Foundation,*') {
+        throw "Invalid driver signature for $file"
     }
 }
-New-Item -ItemType Directory -Path (Join-Path $dest 'x64') -Force | Out-Null
-foreach ($file in 'usbmmIdd.inf', 'usbmmidd.cat', 'x64\usbmmIdd.dll', 'License.txt') {
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+foreach ($file in 'MttVDD.inf', 'MttVDD.cat', 'MttVDD.dll', 'License.txt') {
     Copy-Item -LiteralPath (Join-Path $src $file) -Destination (Join-Path $dest $file)
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Setup-Virtual-Display.cmd') -Destination $root

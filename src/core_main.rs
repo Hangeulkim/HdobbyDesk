@@ -200,7 +200,7 @@ pub fn core_main() -> Option<Vec<String>> {
             // Only an interactive, argument-free launch can initiate setup.
             // Services, incoming sessions and --noinstall must never prompt.
             if std::env::args_os().len() == 1 && !crate::platform::is_cur_exe_the_installed() {
-                if let Err(e) = crate::virtual_display_manager::amyuni_idd::prepare_on_first_run() {
+                if let Err(e) = crate::virtual_display_manager::mtt_idd::prepare_on_first_run() {
                     log::warn!("Virtual display setup: {}", e);
                     crate::platform::message_box(&format!(
                         "Virtual display setup failed: {}. Retry with Setup-Virtual-Display.cmd!", e
@@ -296,7 +296,7 @@ pub fn core_main() -> Option<Vec<String>> {
                 hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
             } else if matches!(args[0].as_str(), "--install-virtual-display" | "--prepare-virtual-display") {
-                match crate::virtual_display_manager::amyuni_idd::prepare_driver() {
+                match crate::virtual_display_manager::mtt_idd::prepare_driver() {
                     Ok(()) if args[0] == "--install-virtual-display" => {
                         platform::message_box("Virtual display driver ready!");
                     }
@@ -317,12 +317,6 @@ pub fn core_main() -> Option<Vec<String>> {
                     click_setup,
                     _is_elevate,
                     _is_run_as_system,
-                );
-                return None;
-            } else if args[0] == "--uninstall-amyuni-idd" {
-                #[cfg(windows)]
-                hbb_common::allow_err!(
-                    crate::virtual_display_manager::amyuni_idd::uninstall_driver()
                 );
                 return None;
             } else if args[0] == "--install-remote-printer" {
