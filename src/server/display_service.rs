@@ -364,11 +364,17 @@ pub async fn update_get_sync_displays_on_login() -> ResultType<Vec<DisplayInfo>>
             return super::wayland::get_displays().await;
         }
     }
-    #[cfg(not(windows))]
-    let displays = display_service::try_get_displays();
     #[cfg(windows)]
-    let displays = display_service::try_get_displays_add_amyuni_headless();
-    check_update_displays(&displays?);
+    tokio::task::spawn_blocking(|| -> ResultType<()> {
+        static ATTACH: Mutex<()> = Mutex::new(());
+        let _guard = ATTACH.lock().unwrap();
+        let displays = try_get_displays_add_amyuni_headless()?;
+        check_update_displays(&displays);
+        Ok(())
+    })
+    .await??;
+    #[cfg(not(windows))]
+    check_update_displays(&display_service::try_get_displays()?);
     Ok(SYNC_DISPLAYS.lock().unwrap().displays.clone())
 }
 
@@ -444,45 +450,52 @@ pub fn try_get_displays_add_amyuni_headless() -> ResultType<Vec<Display>> {
 pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> {
     let mut displays = Display::all()?;
 
-    // Do not add virtual display if the platform is not installed or the virtual display is not supported.
-    if !crate::platform::is_installed() || !virtual_display_manager::is_virtual_display_supported()
-    {
+    if !add_amyuni_headless {
         return Ok(displays);
     }
-
-    // Enable headless virtual display when
-    // 1. `amyuni` idd is not used.
-    // 2. `amyuni` idd is used and `add_amyuni_headless` is true.
-    if virtual_display_manager::is_amyuni_idd() && !add_amyuni_headless {
+    let missing = no_displays(&displays) && !has_active_monitor(&displays);
+    if !super::headless_policy::should_attach(
+        add_amyuni_headless,
+        virtual_display_manager::is_virtual_display_supported(),
+        missing,
+        virtual_display_manager::amyuni_idd::get_monitor_count(),
+    ) {
         return Ok(displays);
     }
-
-    // The following code causes a bug.
-    // The virtual display cannot be added when there's no session(eg. when exiting from RDP).
-    // Because `crate::platform::desktop_changed()` always returns true at that time.
-    //
-    // The code only solves a rare case:
-    // 1. The control side is connecting.
-    // 2. The windows session is switching, no displays are detected, but they're there.
-    // Then the controlled side plugs in a virtual display for "headless".
-    //
-    // No need to do the following check. But the code is kept here for marking the issue.
-    // If there're someones reporting the issue, we may add a better check by waiting for a while. (switching session).
-    // But I don't think it's good to add the timeout check without any issue.
-    //
-    // If is switching session, no displays may be detected.
-    // if displays.is_empty() && crate::platform::desktop_changed() {
-    //     return Ok(displays);
-    // }
-
-    let no_displays_v = no_displays(&displays);
-    if no_displays_v {
-        log::debug!("no displays, create virtual display");
-        if let Err(e) = virtual_display_manager::plug_in_headless() {
-            log::error!("plug in headless failed {}", e);
-        } else {
-            displays = Display::all()?;
+    // Session switches can briefly return an empty list.
+    std::thread::sleep(Duration::from_millis(250));
+    displays = Display::all()?;
+    if !no_displays(&displays) || has_active_monitor(&displays) {
+        return Ok(displays);
+    }
+    virtual_display_manager::plug_in_headless()?;
+    for _ in 0..20 {
+        displays = Display::all()?;
+        if !no_displays(&displays) {
+            return Ok(displays);
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(displays)
+    bail!("Virtual display not ready. Check the USB Mobile Monitor adapter and reconnect.")
+}
+
+#[cfg(windows)]
+fn has_active_monitor(displays: &[Display]) -> bool {
+    use winapi::um::{
+        wingdi::{DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE},
+        winuser::EnumDisplayDevicesW,
+    };
+    displays.iter().any(|display| {
+        let name: Vec<_> = display.name().encode_utf16().chain(Some(0)).collect();
+        let mut child: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        child.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as _;
+        let mut index = 0;
+        while unsafe { EnumDisplayDevicesW(name.as_ptr(), index, &mut child, 0) } != 0 {
+            if child.StateFlags & DISPLAY_DEVICE_ACTIVE != 0 {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    })
 }

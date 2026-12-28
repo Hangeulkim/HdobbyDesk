@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/hdobby/headless_resolution.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/cm_file_model.dart';
@@ -1600,6 +1601,32 @@ class FfiModel with ChangeNotifier {
 
     if (!isCache) {
       tryUseAllMyDisplaysForTheRemoteSession(peerId);
+      if (isAndroid && connType == ConnType.defaultConn &&
+          evt['platform_additions'] != null && evt['platform_additions'] != '') {
+        await _fitHeadlessScreen();
+      }
+    }
+  }
+
+  Future<void> _fitHeadlessScreen() async {
+    if (_pi.platform != kPeerPlatformWindows ||
+        !_pi.isSupportMultiUiSession ||
+        _pi.platformAdditions['hdobby_headless_fit'] != true ||
+        _pi.displays.length != 1 ||
+        !keyboard ||
+        viewOnly) return;
+    final size = ui.PlatformDispatcher.instance.implicitView?.physicalSize;
+    if (size == null) return;
+    final mode = headlessResolution(size.width, size.height,
+        _pi.resolutions.map((r) => (r.width, r.height)));
+    final current = _pi.displays.first;
+    if (mode == null || mode == (current.width, current.height)) return;
+    try {
+      // -2 is accepted only for the host's own sole virtual display.
+      await bind.sessionChangeResolution(
+          sessionId: sessionId, display: -2, width: mode.$1, height: mode.$2);
+    } catch (e) {
+      debugPrint('Keeping the current virtual display resolution: $e');
     }
   }
 

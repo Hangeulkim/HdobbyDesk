@@ -1969,6 +1969,14 @@ impl Connection {
                         self.retina.set_displays(&displays);
                     }
                     pi.displays = displays;
+                    #[cfg(windows)]
+                    if let [screen] = pi.displays.as_slice() {
+                        self.display_idx = 0;
+                        if virtual_display_manager::amyuni_idd::owns_only_monitor(&screen.name) {
+                            platform_additions.insert("hdobby_headless_fit".into(), json!(true));
+                            pi.platform_additions = serde_json::Value::Object(platform_additions).to_string();
+                        }
+                    }
                     pi.current_display = self.display_idx as _;
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     {
@@ -3716,6 +3724,13 @@ impl Connection {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(misc::Union::ChangeDisplayResolution(dr)) => {
                         if !self.view_camera {
+                            // Reserved for a phone's one-shot virtual-screen fit.
+                            // Never fall back to a physical display by index.
+                            #[cfg(windows)]
+                            if dr.display == -2 {
+                                self.fit_headless_display(&dr.resolution);
+                                return true;
+                            }
                             self.change_resolution(Some(dr.display as _), &dr.resolution);
                         }
                     }
@@ -4458,6 +4473,31 @@ impl Connection {
             self.turn_on_privacy(t.impl_key).await;
         } else {
             self.turn_off_privacy(t.impl_key).await;
+        }
+    }
+
+    #[cfg(windows)]
+    fn fit_headless_display(&self, r: &Resolution) {
+        if !self.keyboard {
+            return;
+        }
+        let Ok(displays) = display_service::try_get_displays() else {
+            return;
+        };
+        let [screen] = displays.as_slice() else {
+            return;
+        };
+        let name = screen.name();
+        if super::headless_policy::allow_auto_resize(
+            virtual_display_manager::amyuni_idd::owns_only_monitor(&name),
+            r.width,
+            r.height,
+        ) && crate::platform::resolutions(&name).iter().any(|mode| {
+            mode.width == r.width && mode.height == r.height
+        }) {
+            if let Err(e) = crate::platform::change_resolution(&name, r.width as _, r.height as _) {
+                log::warn!("Could not fit virtual screen: {}", e);
+            }
         }
     }
 

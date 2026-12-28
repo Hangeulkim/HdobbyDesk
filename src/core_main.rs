@@ -285,6 +285,12 @@ pub fn core_main() -> Option<Vec<String>> {
                 #[cfg(windows)]
                 hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
+            } else if args[0] == "--install-virtual-display" {
+                match crate::virtual_display_manager::amyuni_idd::prepare_driver() {
+                    Ok(()) => platform::message_box("Virtual display driver ready!"),
+                    Err(e) => platform::message_box(&format!("Virtual display setup failed: {}!", e)),
+                }
+                return None;
             } else if args[0] == "--install-idd" {
                 #[cfg(windows)]
                 if crate::virtual_display_manager::is_virtual_display_supported() {

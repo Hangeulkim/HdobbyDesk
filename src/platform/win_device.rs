@@ -118,9 +118,10 @@ pub unsafe fn install_driver(
         .encode_wide()
         .chain(Some(0).into_iter())
         .collect::<Vec<u16>>();
+    // SPDRP_HARDWAREID is REG_MULTI_SZ, including for a single adapter.
     let hardware_id = OsStr::new(hardware_id)
         .encode_wide()
-        .chain(Some(0).into_iter())
+        .chain([0, 0])
         .collect::<Vec<u16>>();
 
     let mut class_guid: GUID = std::mem::zeroed();

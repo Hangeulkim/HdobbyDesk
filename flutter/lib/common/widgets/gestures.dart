@@ -38,6 +38,104 @@ class DirectTapTracker {
   }
 }
 
+/// Direct finger input on a desktop. Keep the original target, but measure
+/// intentional motion from the finger's position at the haptic cue.
+class DirectHoldGestureRecognizer extends LongPressGestureRecognizer {
+  DirectHoldGestureRecognizer()
+      : super(
+          duration: const Duration(milliseconds: 400),
+          supportedDevices: const {PointerDeviceKind.touch},
+        ) {
+    onLongPressStart = (d) {
+      if (arm(d.localPosition)) {
+        _origin = d.localPosition;
+        _atCue = _latest;
+      }
+    };
+    onLongPressMoveUpdate = (d) {
+      final start = _origin;
+      if (start == null) return;
+      if (!_dragging) {
+        if ((d.localPosition - _atCue).distance < 5) return;
+        _dragging = true;
+        _enqueue(() async {
+          if (await move(start)) {
+            await button(true);
+            _pressed = true;
+          }
+        });
+      }
+      _enqueue(() async {
+        if (_pressed) await move(d.localPosition);
+      });
+    };
+    onLongPressEnd = (_) => _finish(cancelled: false);
+  }
+
+  late bool Function(Offset) arm;
+  late Future<bool> Function(Offset) move;
+  late Future<void> Function(bool) button;
+  late Future<void> Function() rightClick;
+  Offset? _origin;
+  Offset _latest = Offset.zero;
+  Offset _atCue = Offset.zero;
+  bool _dragging = false;
+  bool _pressed = false;
+  Future<void> _pending = Future.value();
+
+  // Preserve down -> move -> up even if the finger lifts during an FFI call.
+  void _enqueue(Future<void> Function() action) {
+    _pending = _pending.then((_) => action()).catchError((Object error) {
+      debugPrint('Direct hold input failed: $error');
+    });
+  }
+
+  void _finish({bool cancelled = true}) {
+    final start = _origin;
+    if (start == null) return;
+    _origin = null;
+    if (_dragging) {
+      _dragging = false;
+      _enqueue(() async {
+        if (!_pressed) return;
+        _pressed = false;
+        await button(false);
+      });
+    } else if (!cancelled) {
+      _enqueue(() async {
+        if (await move(start)) await rightClick();
+      });
+    }
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    final anotherFinger = state != GestureRecognizerState.ready;
+    super.addAllowedPointer(event);
+    if (anotherFinger) {
+      _finish();
+      // Reject pending entries only. Resetting an already accepted long
+      // press here breaks Flutter's handling of the primary finger's up.
+      final first = primaryPointer;
+      if (first != null) resolvePointer(first, GestureDisposition.rejected);
+      resolvePointer(event.pointer, GestureDisposition.rejected);
+    }
+  }
+
+  @override
+  void handlePrimaryPointer(PointerEvent event) {
+    _latest = event.localPosition;
+    if (event is PointerCancelEvent) _finish();
+    super.handlePrimaryPointer(event);
+  }
+
+  @override
+  void dispose() {
+    _finish();
+    super.dispose();
+  }
+}
+
 enum GestureState {
   none,
   oneFingerPan,
