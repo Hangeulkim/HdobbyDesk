@@ -78,7 +78,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
 }
 
 /// touchMode only:
-///   LongPress -> right click
+///   LongPress -> right click, or hold and move to drag on Android
 ///   OneFingerPan -> start/end -> left down start/end
 ///   onDoubleTapDown -> move to
 ///   onLongPressDown => move to
@@ -611,6 +611,8 @@ class _RawTouchGestureDetectorRegionState
         };
 
   makeGestures(BuildContext context) {
+    final directHold = isAndroid && handleTouch && !ffiModel.isPeerMobile &&
+        !widget.isCamera && !inputModel.relativeMouseMode.value;
     return <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
@@ -631,10 +633,35 @@ class _RawTouchGestureDetectorRegionState
           ..onDoubleTapDown = onDoubleTapDown
           ..onDoubleTap = onDoubleTap;
       }),
+      if (directHold)
+        DirectHoldGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<DirectHoldGestureRecognizer>(
+                DirectHoldGestureRecognizer.new, (instance) {
+          final cursor = ffi.cursorModel;
+          final input = inputModel;
+          instance
+            ..onLongPressDown = onLongPressDown
+            ..arm = (start) {
+              if (!input.keyboardPerm ||
+                  !cursor.isInRemoteRect(start) ||
+                  cursor.shouldBlock(start.dx, start.dy)) return false;
+              _directTaps.reset();
+              _lastTapDownDetails = null;
+              unawaited(HapticFeedback.mediumImpact());
+              return true;
+            };
+          instance.move = (point) => cursor.move(point.dx, point.dy);
+          instance.button = (down) =>
+              input.sendMouse(down ? 'down' : 'up', MouseButtons.left);
+          instance.rightClick = () => input.tap(MouseButtons.right);
+        }),
       LongPressGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
               () => LongPressGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = directHold
+              ? ({...PointerDeviceKind.values}..remove(PointerDeviceKind.touch))
+              : null
           ..onLongPressDown = onLongPressDown
           ..onLongPressUp = onLongPressUp
           ..onLongPress = onLongPress

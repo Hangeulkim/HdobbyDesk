@@ -4,6 +4,120 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common/widgets/gestures.dart';
 
 void main() {
+  group('Android direct hold', () {
+    late List<Object> events;
+    Future<TestGesture> begin(WidgetTester tester) async {
+      events = [];
+      await tester.pumpWidget(RawGestureDetector(
+        gestures: {
+          DirectHoldGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+              DirectHoldGestureRecognizer>(DirectHoldGestureRecognizer.new, (r) {
+            r.arm = (_) {
+              events.add('cue');
+              return true;
+            };
+            r.move = (p) async {
+              events.add(p);
+              return true;
+            };
+            r.button = (down) async {
+              events.add(down ? 'down' : 'up');
+              if (down) await Future<void>.delayed(const Duration(milliseconds: 8));
+            };
+            r.rightClick = () async => events.add('right');
+          }),
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+            TapGestureRecognizer.new, (r) => r.onTap = () => events.add('tap'),
+          ),
+          DoubleFinerTapGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+              DoubleFinerTapGestureRecognizer>(DoubleFinerTapGestureRecognizer.new,
+                  (r) => r.onDoubleFinerTap = (_) => events.add('two')),
+          HoldTapMoveGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+              HoldTapMoveGestureRecognizer>(HoldTapMoveGestureRecognizer.new,
+                  (r) => r.onHoldDragStart = (_) => events.add('holdTap')),
+          CustomTouchGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+              CustomTouchGestureRecognizer>(CustomTouchGestureRecognizer.new,
+                  (r) => r.onOneFingerPanStart = (_) => events.add('pan')),
+        },
+        child: const ColoredBox(color: Colors.black),
+      ));
+      return tester.startGesture(const Offset(100, 100));
+    }
+
+    testWidgets('cue once, preserve anchor and release after pending down',
+        (tester) async {
+      final g = await begin(tester);
+      await g.moveBy(const Offset(3, 0));
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(events, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      await g.moveBy(const Offset(4, 0));
+      expect(events, ['cue']);
+      await g.moveBy(const Offset(1, 0));
+      await g.moveBy(const Offset(20, 0));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(events, ['cue', const Offset(100, 100), 'down',
+        const Offset(108, 100), const Offset(128, 100), 'up']);
+    });
+
+    testWidgets('stationary hold right clicks only on release', (tester) async {
+      final g = await begin(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(events, ['cue']);
+      await g.up();
+      await tester.pump();
+      expect(events, ['cue', const Offset(100, 100), 'right']);
+    });
+
+    testWidgets('cancel releases once without a right click', (tester) async {
+      final g = await begin(tester);
+      await tester.pump(const Duration(milliseconds: 410));
+      await g.moveBy(const Offset(12, 0));
+      await g.cancel();
+      await tester.pump(const Duration(milliseconds: 15));
+      expect(events.last, 'up');
+      expect(events.where((e) => e == 'up'), hasLength(1));
+      expect(events, isNot(contains('right')));
+    });
+
+    testWidgets('second finger cancels the hold timer', (tester) async {
+      final g = await begin(tester);
+      await tester.pump(const Duration(milliseconds: 200));
+      final second = await tester.startGesture(const Offset(240, 150));
+      await tester.pump(const Duration(milliseconds: 500));
+      await second.up();
+      await g.up();
+      expect(events, isNot(contains('cue')));
+    });
+
+    testWidgets('adding another finger releases an active left drag',
+        (tester) async {
+      final g = await begin(tester);
+      await tester.pump(const Duration(milliseconds: 410));
+      await g.moveBy(const Offset(12, 0));
+      await tester.pump(const Duration(milliseconds: 15));
+      final second = await tester.startGesture(const Offset(180, 130));
+      await tester.pump();
+      expect(events.last, 'up');
+      await second.up();
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(events.where((e) => e == 'up'), hasLength(1));
+      expect(events, isNot(contains('right')));
+    });
+
+    testWidgets('quick motion still starts a pan without a cue', (tester) async {
+      final g = await begin(tester);
+      await g.moveBy(const Offset(50, 0));
+      await g.moveBy(const Offset(30, 0));
+      await tester.pump(const Duration(milliseconds: 500));
+      await g.up();
+      expect(events, ['pan']);
+    });
+  });
+
   test('finger drift is filtered while pen corrections are preserved', () {
     final down = TapDownDetails(localPosition: const Offset(40, 80));
     for (final kind in [
