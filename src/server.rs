@@ -34,7 +34,7 @@ use crate::ipc::Data;
 
 pub mod audio_service;
 #[cfg(windows)]
-mod headless_policy;
+pub(crate) mod headless_policy;
 #[cfg(target_os = "windows")]
 pub mod terminal_helper;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

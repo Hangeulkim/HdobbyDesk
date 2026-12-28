@@ -488,6 +488,41 @@ pub mod amyuni_idd {
             .any(|(s, c)| s == super::AMYUNI_IDD_DEVICE_STRING && *c == 0)
     }
 
+    pub fn prepare_on_first_run() -> ResultType<()> {
+        use crate::server::headless_policy::{provision, Provision};
+        use hbb_common::config::LocalConfig;
+        const ATTEMPTED: &str = "virtual-display-setup-attempted-v2";
+        let exe = std::env::current_exe()?;
+        let Some(dir) = exe.parent() else {
+            bail!("Missing application directory.");
+        };
+        let eligible = cfg!(target_arch = "x86_64")
+            && super::is_virtual_display_supported()
+            && dir.join(INF_PATH).is_file()
+            && !hbb_common::config::is_disable_installation();
+        let attempted = LocalConfig::get_option(ATTEMPTED) == "Y";
+        let check = eligible && !attempted;
+        let action = provision(
+            eligible,
+            check && driver_ready(),
+            attempted,
+            check && crate::platform::is_elevated(None)?,
+        );
+        if action == Provision::Skip {
+            return Ok(());
+        }
+        // Keep this in the launching user's profile even if UAC uses a
+        // different admin account. Manual setup always remains available.
+        LocalConfig::set_option(ATTEMPTED.into(), "Y".into());
+        if action == Provision::Install {
+            return prepare_driver();
+        }
+        if !crate::platform::elevate("--prepare-virtual-display")? {
+            log::info!("Driver setup skipped. Run Setup-Virtual-Display.cmd to retry.");
+        }
+        Ok(())
+    }
+
     /// Local setup only. An authenticated remote session may activate the
     /// installed adapter, but must never trigger an elevation prompt.
     pub fn prepare_driver() -> ResultType<()> {

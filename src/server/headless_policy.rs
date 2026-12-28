@@ -1,5 +1,22 @@
-// The driver must already be provisioned on a portable host. Only the login
-// path may request a screen, never background display polling.
+// Driver setup belongs to local app startup. Only an authenticated login
+// may request a screen, never background display polling.
+#[derive(Debug, PartialEq)]
+pub enum Provision {
+    Skip,
+    Install,
+    RequestApproval,
+}
+
+pub fn provision(local_launch: bool, ready: bool, attempted: bool, elevated: bool) -> Provision {
+    if !local_launch || ready || attempted {
+        Provision::Skip
+    } else if elevated {
+        Provision::Install
+    } else {
+        Provision::RequestApproval
+    }
+}
+
 pub fn should_attach(
     login: bool,
     supported: bool,
@@ -16,6 +33,17 @@ pub fn allow_auto_resize(only_owned_virtual: bool, width: i32, height: i32) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_only_on_first_local_launch() {
+        assert_eq!(provision(true, false, false, false), Provision::RequestApproval);
+        assert_eq!(provision(true, false, false, true), Provision::Install);
+        for elevated in [false, true] {
+            assert_eq!(provision(false, false, false, elevated), Provision::Skip);
+            assert_eq!(provision(true, true, false, elevated), Provision::Skip);
+            assert_eq!(provision(true, false, true, elevated), Provision::Skip);
+        }
+    }
 
     #[test]
     fn attach_only_for_headless_login() {

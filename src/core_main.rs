@@ -197,6 +197,16 @@ pub fn core_main() -> Option<Vec<String>> {
             // Automatic updates are disabled in this fork. Preserve temporary
             // installers belonging to the user's separate HdobbyDesk installation.
             hbb_common::config::PeerConfig::preload_peers();
+            // Only an interactive, argument-free launch can initiate setup.
+            // Services, incoming sessions and --noinstall must never prompt.
+            if std::env::args_os().len() == 1 && !crate::platform::is_cur_exe_the_installed() {
+                if let Err(e) = crate::virtual_display_manager::amyuni_idd::prepare_on_first_run() {
+                    log::warn!("Virtual display setup: {}", e);
+                    crate::platform::message_box(&format!(
+                        "Virtual display setup failed: {}. Retry with Setup-Virtual-Display.cmd!", e
+                    ));
+                }
+            }
         }
         std::thread::spawn(move || crate::start_server(false, no_server));
     } else {
@@ -285,9 +295,12 @@ pub fn core_main() -> Option<Vec<String>> {
                 #[cfg(windows)]
                 hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
-            } else if args[0] == "--install-virtual-display" {
+            } else if matches!(args[0].as_str(), "--install-virtual-display" | "--prepare-virtual-display") {
                 match crate::virtual_display_manager::amyuni_idd::prepare_driver() {
-                    Ok(()) => platform::message_box("Virtual display driver ready!"),
+                    Ok(()) if args[0] == "--install-virtual-display" => {
+                        platform::message_box("Virtual display driver ready!");
+                    }
+                    Ok(()) => {}
                     Err(e) => platform::message_box(&format!("Virtual display setup failed: {}!", e)),
                 }
                 return None;
