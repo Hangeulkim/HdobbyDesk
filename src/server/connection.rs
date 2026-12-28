@@ -1972,7 +1972,7 @@ impl Connection {
                     #[cfg(windows)]
                     if let [screen] = pi.displays.as_slice() {
                         self.display_idx = 0;
-                        if virtual_display_manager::mtt_idd::owns_only_monitor(&screen.name) {
+                        if virtual_display_manager::zero_idd::owns_only_monitor(&screen.name) {
                             platform_additions.insert("hdobby_headless_fit".into(), json!(true));
                             pi.platform_additions = serde_json::Value::Object(platform_additions).to_string();
                         }
@@ -4489,7 +4489,7 @@ impl Connection {
         };
         let name = screen.name();
         if super::headless_policy::allow_auto_resize(
-            virtual_display_manager::mtt_idd::owns_only_monitor(&name),
+            virtual_display_manager::zero_idd::owns_only_monitor(&name),
             r.width,
             r.height,
         ) && crate::platform::resolutions(&name).iter().any(|mode| {
@@ -4521,7 +4521,7 @@ impl Connection {
                     #[allow(unused_mut)]
                     let mut record_changed = true;
                     #[cfg(windows)]
-                    if virtual_display_manager::mtt_idd::is_my_display(&name) {
+                    if virtual_display_manager::zero_idd::is_my_display(&name) {
                         record_changed = false;
                     }
                     #[cfg(not(target_os = "macos"))]

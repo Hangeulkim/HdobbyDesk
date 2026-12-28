@@ -200,7 +200,7 @@ pub fn core_main() -> Option<Vec<String>> {
             // Only an interactive, argument-free launch can initiate setup.
             // Services, incoming sessions and --noinstall must never prompt.
             if std::env::args_os().len() == 1 && !crate::platform::is_cur_exe_the_installed() {
-                if let Err(e) = crate::virtual_display_manager::mtt_idd::prepare_on_first_run() {
+                if let Err(e) = crate::virtual_display_manager::zero_idd::prepare_on_first_run() {
                     log::warn!("Virtual display setup: {}", e);
                     crate::platform::message_box(&format!(
                         "Virtual display setup failed: {}. Retry with Setup-Virtual-Display.cmd!", e
@@ -295,12 +295,19 @@ pub fn core_main() -> Option<Vec<String>> {
                 #[cfg(windows)]
                 hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
-            } else if matches!(args[0].as_str(), "--install-virtual-display" | "--prepare-virtual-display") {
-                match crate::virtual_display_manager::mtt_idd::prepare_driver() {
-                    Ok(()) if args[0] == "--install-virtual-display" => {
+            } else if args[0] == "--test-virtual-display" {
+                match crate::virtual_display_manager::zero_idd::test_display() {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => {
+                        log::error!("Virtual display test failed: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else if args[0] == "--install-virtual-display" {
+                match crate::virtual_display_manager::zero_idd::prepare_driver() {
+                    Ok(()) => {
                         platform::message_box("Virtual display driver ready!");
                     }
-                    Ok(()) => {}
                     Err(e) => platform::message_box(&format!("Virtual display setup failed: {}!", e)),
                 }
                 return None;

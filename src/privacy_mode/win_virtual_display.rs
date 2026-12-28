@@ -445,7 +445,7 @@ impl PrivacyModeImpl {
 
 impl PrivacyMode for PrivacyModeImpl {
     fn is_async_privacy_mode(&self) -> bool {
-        virtual_display_manager::is_mtt_idd()
+        virtual_display_manager::is_zero_idd()
     }
 
     fn init(&self) -> ResultType<()> {

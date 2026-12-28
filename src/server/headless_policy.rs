@@ -1,26 +1,10 @@
-// Driver setup belongs to local app startup. Only an authenticated login
-// may request a screen, never background display polling.
-#[derive(Debug, PartialEq)]
-pub enum Provision {
-    Skip,
-    Install,
-    RequestApproval,
+// Only the local interactive launcher can initiate Windows Installer.
+pub fn should_install(local: bool, ready: bool, attempted: bool) -> bool {
+    local && !ready && !attempted
 }
 
-pub fn provision(local_launch: bool, ready: bool, attempted: bool, elevated: bool) -> Provision {
-    if !local_launch || ready || attempted {
-        Provision::Skip
-    } else if elevated {
-        Provision::Install
-    } else {
-        Provision::RequestApproval
-    }
-}
-
-// EnumDisplayDevices can return either the hardware ID or the instance path.
-pub fn is_mtt_adapter(id: &str) -> bool {
-    let id = id.trim_end_matches('\0').to_ascii_lowercase();
-    id == r"root\mttvdd" || id.starts_with(r"root\mttvdd\") || id == "mttvdd"
+pub fn may_fit(active: bool, name: Option<&str>, guid: Option<&str>, owned: Option<&str>) -> bool {
+    active && (name == Some("zerovdd-headless-standby") || (owned.is_some() && guid == owned))
 }
 
 pub fn should_attach(
@@ -41,22 +25,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_match_virtual_driver_hardware_ids() {
-        assert!(is_mtt_adapter("ROOT\\MttVDD\0\0"));
-        assert!(is_mtt_adapter(r"Root\MttVDD\0001"));
-        assert!(!is_mtt_adapter(r"ROOT\MttVDDOther"));
-        assert!(!is_mtt_adapter(r"PCI\VEN_1234"));
+    fn fit_only_standby_or_our_active_display() {
+        assert!(may_fit(true, Some("zerovdd-headless-standby"), None, None));
+        assert!(may_fit(true, None, Some("own"), Some("own")));
+        assert!(!may_fit(true, None, None, None));
+        assert!(!may_fit(false, None, Some("own"), Some("own")));
+        assert!(!may_fit(true, Some("HdobbyDesk"), Some("other"), Some("own")));
     }
 
     #[test]
     fn setup_only_on_first_local_launch() {
-        assert_eq!(provision(true, false, false, false), Provision::RequestApproval);
-        assert_eq!(provision(true, false, false, true), Provision::Install);
-        for elevated in [false, true] {
-            assert_eq!(provision(false, false, false, elevated), Provision::Skip);
-            assert_eq!(provision(true, true, false, elevated), Provision::Skip);
-            assert_eq!(provision(true, false, true, elevated), Provision::Skip);
-        }
+        assert!(should_install(true, false, false));
+        assert!(!should_install(false, false, false));
+        assert!(!should_install(true, true, false));
+        assert!(!should_install(true, false, true));
     }
 
     #[test]

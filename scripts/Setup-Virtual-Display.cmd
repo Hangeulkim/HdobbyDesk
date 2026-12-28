@@ -2,8 +2,8 @@
 setlocal
 set "HDOBBY_SETUP_EXE=%~dp0hdobbydesk.exe"
 if not exist "%HDOBBY_SETUP_EXE%" exit /b 1
-echo Install Virtual Display Driver by MikeTheTech on this PC.
-echo See mttvdd\License.txt for the MIT license.
+echo Install ZeroVDD driver and service on Windows 11 22H2 or later.
+echo See zerovdd\License.txt for license terms.
 choice /C YN /M "Install the driver"
 if errorlevel 2 exit /b 0
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Start-Process -FilePath $env:HDOBBY_SETUP_EXE -ArgumentList '--install-virtual-display' -Verb RunAs -Wait"
+"%HDOBBY_SETUP_EXE%" --install-virtual-display

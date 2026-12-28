@@ -454,7 +454,7 @@ pub fn try_get_displays_(add_virtual_headless: bool) -> ResultType<Vec<Display>>
         add_virtual_headless,
         virtual_display_manager::is_virtual_display_supported(),
         missing,
-        virtual_display_manager::mtt_idd::get_monitor_count(),
+        virtual_display_manager::zero_idd::get_monitor_count(),
     ) {
         return Ok(displays);
     }
@@ -465,14 +465,15 @@ pub fn try_get_displays_(add_virtual_headless: bool) -> ResultType<Vec<Display>>
         return Ok(displays);
     }
     virtual_display_manager::plug_in_headless()?;
-    for _ in 0..20 {
+    // ZeroVDD waits four seconds after the last physical hotplug event.
+    for _ in 0..80 {
         displays = Display::all()?;
         if !no_displays(&displays) {
             return Ok(displays);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    bail!("Virtual display not ready. Check the Virtual Display Driver adapter and reconnect.")
+    bail!("Virtual display not ready. Check ZeroVDD headless standby and reconnect.")
 }
 
 #[cfg(windows)]

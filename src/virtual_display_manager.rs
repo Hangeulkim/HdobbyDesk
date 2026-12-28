@@ -3,22 +3,22 @@ use hbb_common::{bail, platform::windows::is_windows_version_or_greater, ResultT
 // This string is defined here.
 //  https://github.com/rustdesk-org/RustDeskIddDriver/blob/b370aad3f50028b039aad211df60c8051c4a64d6/RustDeskIddDriver/RustDeskIddDriver.inf#LL73C1-L73C40
 pub const HDOBBYDESK_IDD_DEVICE_STRING: &'static str = "RustDeskIddDriver Device\0";
-pub const MTT_IDD_DEVICE_STRING: &'static str = "Virtual Display Driver\0";
+pub const ZERO_IDD_DEVICE_STRING: &'static str = "ZeroVDD Virtual Display Adapter\0";
 
-const IDD_IMPL: &str = IDD_IMPL_MTT;
+const IDD_IMPL: &str = IDD_IMPL_ZERO;
 const IDD_IMPL_HDOBBYDESK: &str = "hdobbydesk_idd";
 // Keep the existing wire identifier for older mobile clients.
-const IDD_IMPL_MTT: &str = "amyuni_idd";
+const IDD_IMPL_ZERO: &str = "amyuni_idd";
 const IDD_PLUG_OUT_ALL_INDEX: i32 = -1;
 
-pub fn is_mtt_idd() -> bool {
-    IDD_IMPL == IDD_IMPL_MTT
+pub fn is_zero_idd() -> bool {
+    IDD_IMPL == IDD_IMPL_ZERO
 }
 
 pub fn get_cur_device_string() -> &'static str {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => HDOBBYDESK_IDD_DEVICE_STRING,
-        IDD_IMPL_MTT => MTT_IDD_DEVICE_STRING,
+        IDD_IMPL_ZERO => ZERO_IDD_DEVICE_STRING,
         _ => "",
     }
 }
@@ -26,7 +26,7 @@ pub fn get_cur_device_string() -> &'static str {
 pub fn is_virtual_display_supported() -> bool {
     #[cfg(target_os = "windows")]
     {
-        is_windows_version_or_greater(10, 0, 19041, 0, 0)
+        cfg!(target_arch = "x86_64") && is_windows_version_or_greater(10, 0, 22621, 0, 0)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -37,7 +37,7 @@ pub fn is_virtual_display_supported() -> bool {
 pub fn plug_in_headless() -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => hdobbydesk_idd::plug_in_headless(),
-        IDD_IMPL_MTT => mtt_idd::plug_in_headless(),
+        IDD_IMPL_ZERO => zero_idd::plug_in_headless(),
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
@@ -58,8 +58,8 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
                 );
             }
         }
-        IDD_IMPL_MTT => {
-            let c = mtt_idd::get_monitor_count();
+        IDD_IMPL_ZERO => {
+            let c = zero_idd::get_monitor_count();
             if c > 0 {
                 map.insert("amyuni_virtual_displays".into(), serde_json::json!(c));
             }
@@ -73,7 +73,7 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
 pub fn plug_in_monitor(idx: u32, modes: Vec<virtual_display::MonitorMode>) -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => hdobbydesk_idd::plug_in_index_modes(idx, modes),
-        IDD_IMPL_MTT => mtt_idd::plug_in_monitor(),
+        IDD_IMPL_ZERO => zero_idd::plug_in_monitor(),
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
@@ -88,7 +88,7 @@ pub fn plug_out_monitor(index: i32, _force_all: bool, _force_one: bool) -> Resul
             };
             hdobbydesk_idd::plug_out_peer_request(&indices)
         }
-        IDD_IMPL_MTT => mtt_idd::reset_all(),
+        IDD_IMPL_ZERO => zero_idd::reset_all(),
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
@@ -96,8 +96,8 @@ pub fn plug_out_monitor(index: i32, _force_all: bool, _force_one: bool) -> Resul
 pub fn plug_in_peer_request(modes: Vec<Vec<virtual_display::MonitorMode>>) -> ResultType<Vec<u32>> {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => hdobbydesk_idd::plug_in_peer_request(modes),
-        IDD_IMPL_MTT => {
-            mtt_idd::plug_in_monitor()?;
+        IDD_IMPL_ZERO => {
+            zero_idd::plug_in_monitor()?;
             Ok(vec![0])
         }
         _ => bail!("Unsupported virtual display implementation."),
@@ -111,9 +111,9 @@ pub fn plug_out_monitor_indices(
 ) -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => hdobbydesk_idd::plug_out_peer_request(indices),
-        IDD_IMPL_MTT => {
+        IDD_IMPL_ZERO => {
             for _idx in indices.iter() {
-                mtt_idd::reset_all()?;
+                zero_idd::reset_all()?;
             }
             Ok(())
         }
@@ -124,7 +124,7 @@ pub fn plug_out_monitor_indices(
 pub fn reset_all() -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_HDOBBYDESK => hdobbydesk_idd::reset_all(),
-        IDD_IMPL_MTT => mtt_idd::reset_all(),
+        IDD_IMPL_ZERO => zero_idd::reset_all(),
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
@@ -382,231 +382,165 @@ pub mod hdobbydesk_idd {
     }
 }
 
-pub mod mtt_idd {
+pub mod zero_idd {
     use super::windows;
-    use crate::platform::win_device;
+    use crate::server::headless_policy;
     use hbb_common::{bail, log, ResultType};
-    use std::{sync::Mutex, time::Duration};
-    use winapi::um::{
-        wingdi::{
-            DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER,
-            DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION,
-        },
-        winuser::{
-            ChangeDisplaySettingsExW, EnumDisplayDevicesW, CDS_UPDATEREGISTRY, DISP_CHANGE_SUCCESSFUL,
-        },
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs::{File, OpenOptions},
+        os::windows::{fs::OpenOptionsExt, process::CommandExt},
+        path::{Path, PathBuf},
+        process::Command,
+        sync::Mutex,
+        time::Duration,
     };
+    use winapi::um::winbase::CREATE_NO_WINDOW;
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
 
-    const INF_PATH: &str = r"mttvdd\MttVDD.inf";
-    const HARDWARE_ID: &str = r"Root\MttVDD";
-    // Only detach outputs activated by this process. The adapter may be shared.
-    static OWNED: Mutex<Option<String>> = Mutex::new(None);
-    static LOCK: Mutex<()> = Mutex::new(());
+    const MSI: &str = r"zerovdd\zerovdd-0.1.5-x64.msi";
+    const MSI_HASH: &str = "769fe1d2c927ad1af2fc8c8e10824bed45cd481eac66a09dafc72135a5bc8e6c";
+    const CLI_HASH: &str = "0036bbb7f833dba22c76adea1d1053339b5562df48216d4f395701b850b9ba19";
+    static OWNED: Mutex<Option<uuid::Uuid>> = Mutex::new(None);
+    static SETUP: Mutex<()> = Mutex::new(());
 
     fn driver_ready() -> bool {
-        windows::get_display_drivers().iter()
-            .any(|(s, c)| s == super::MTT_IDD_DEVICE_STRING && *c == 0)
+        crate::platform::windows::is_service_running("zerovdd-svc")
+            && windows::get_display_drivers().iter()
+                .any(|(s, c)| s == super::ZERO_IDD_DEVICE_STRING && *c == 0)
+    }
+
+    fn installer() -> ResultType<PathBuf> {
+        Ok(std::env::current_exe()?.with_file_name(MSI))
+    }
+
+    fn verified(path: &Path, expected: &str) -> ResultType<File> {
+        // Hold a read-only share until the child exits to block replacement.
+        let mut f = OpenOptions::new().read(true).share_mode(1).open(path)?;
+        let mut hash = Sha256::new();
+        std::io::copy(&mut f, &mut hash)?;
+        if format!("{:x}", hash.finalize()) != expected {
+            bail!("Unexpected ZeroVDD file. Check the signed release.");
+        }
+        Ok(f)
+    }
+
+    fn system_path(key: &str, value: &str) -> ResultType<PathBuf> {
+        let root: String = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(key)?.get_value(value)?;
+        let path = PathBuf::from(root);
+        if !path.is_absolute() {
+            bail!("Invalid Windows path.");
+        }
+        Ok(path)
     }
 
     pub fn prepare_on_first_run() -> ResultType<()> {
-        use crate::server::headless_policy::{provision, Provision};
         use hbb_common::config::LocalConfig;
-        const ATTEMPTED: &str = "virtual-display-mtt-setup-attempted-v1";
-        let exe = std::env::current_exe()?;
-        let Some(dir) = exe.parent() else {
-            bail!("Missing application directory.");
-        };
-        let eligible = cfg!(target_arch = "x86_64")
-            && super::is_virtual_display_supported()
-            && dir.join(INF_PATH).is_file()
-            && !hbb_common::config::is_disable_installation();
-        let attempted = LocalConfig::get_option(ATTEMPTED) == "Y";
-        let check = eligible && !attempted;
-        let action = provision(
+        const ATTEMPTED: &str = "virtual-display-zero-setup-v1";
+        let eligible = super::is_virtual_display_supported()
+            && !hbb_common::config::is_disable_installation()
+            && installer()?.is_file();
+        if headless_policy::should_install(
             eligible,
-            check && driver_ready(),
-            attempted,
-            check && crate::platform::is_elevated(None)?,
-        );
-        if action == Provision::Skip {
-            return Ok(());
-        }
-        // Keep this in the launching user's profile even if UAC uses a
-        // different admin account. Manual setup always remains available.
-        LocalConfig::set_option(ATTEMPTED.into(), "Y".into());
-        if action == Provision::Install {
-            return prepare_driver();
-        }
-        if !crate::platform::elevate("--prepare-virtual-display")? {
-            log::info!("Driver setup skipped. Run Setup-Virtual-Display.cmd to retry.");
+            eligible && driver_ready(),
+            LocalConfig::get_option(ATTEMPTED) == "Y",
+        ) {
+            LocalConfig::set_option(ATTEMPTED.into(), "Y".into());
+            prepare_driver()?;
         }
         Ok(())
     }
 
-    /// Local setup only. An authenticated remote session may activate the
-    /// installed adapter, but must never trigger an elevation prompt.
+    // Windows Installer owns the UAC prompt. Do not elevate the portable host.
     pub fn prepare_driver() -> ResultType<()> {
-        if !super::is_virtual_display_supported() || !cfg!(target_arch = "x86_64") {
-            bail!("Requires Windows x64 build 19041 or later.");
+        if !super::is_virtual_display_supported() || hbb_common::config::is_disable_installation() {
+            bail!("Requires enabled installation on Windows 11 22H2 x64 or later.");
         }
-        if !crate::platform::is_elevated(None)? {
-            bail!("Run --install-virtual-display as administrator.");
-        }
-        let _guard = LOCK.lock().unwrap();
+        let _guard = SETUP.lock().unwrap();
         if driver_ready() {
             return Ok(());
         }
-        let exe = std::env::current_exe()?;
-        let Some(root) = exe.parent() else {
-            bail!("Missing application directory.");
-        };
-        let dir = root.join("mttvdd");
-        use sha2::{Digest, Sha256};
-        for (file, expected) in [
-            ("MttVDD.inf", "2cb2bbf71a3174bc37e5e12be245eb8b767b6b3aac0ab2b36da55ccc61f943b9"),
-            ("MttVDD.cat", "ee3501e3120210e16cf198b57cac55b23f4ad41a58f597199d99c47d6a5f5ac8"),
-            ("MttVDD.dll", "b0e39e6ea01171f1dca7b047d09100400f40883ce6a4fe1b37eb80ac095d7828"),
-        ] {
-            let bytes = std::fs::read(dir.join(file))?;
-            if format!("{:x}", Sha256::digest(bytes)) != expected {
-                bail!("Driver integrity check failed for {}", file);
-            }
+        let path = installer()?;
+        let _lock = verified(&path, MSI_HASH)?;
+        let system = system_path(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "SystemRoot")?
+            .join("System32");
+        let status = Command::new(system.join("msiexec.exe"))
+            .current_dir(&system)
+            .arg("/i").arg(&path)
+            .args(["/passive", "/norestart", "ADDLOCAL=MainFeature", "REMOVE=TrayFeature,PathFeature"])
+            .status()?;
+        if !status.success() {
+            bail!("ZeroVDD installation returned {}.", status);
         }
-        let mut reboot = false;
-        let inf = root.join(INF_PATH);
-        unsafe { win_device::install_driver(&inf.to_string_lossy(), HARDWARE_ID, &mut reboot)? };
-        if reboot {
-            bail!("Windows requires a restart to finish driver setup.");
-        }
-        for _ in 0..60 {
-            if driver_ready() && !outputs().is_empty() {
-                // MttVDD exposes an output on installation. Leave the desktop
-                // on its existing monitor when one is available.
-                if let [(name, true)] = outputs().as_slice() {
-                    if has_other_screen(name) {
-                        switch(name, false)?;
-                    }
-                }
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        bail!("Adapter not ready. Check Device Manager and restart Windows.");
-    }
-
-    fn matches_driver(dd: &DISPLAY_DEVICEW) -> bool {
-        use crate::server::headless_policy::is_mtt_adapter;
-        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
-        if is_mtt_adapter(&String::from_utf16_lossy(&dd.DeviceID)) {
-            return true;
-        }
-        // Some root-enumerated devices expose only ROOT\DISPLAY\xxxx here.
-        let key = String::from_utf16_lossy(&dd.DeviceKey).to_ascii_lowercase();
-        let Some(path) = key.trim_end_matches('\0').strip_prefix(r"\registry\machine\") else {
-            return false;
-        };
-        match RegKey::predef(HKEY_LOCAL_MACHINE)
-            .open_subkey(path)
-            .and_then(|k| k.get_value::<String, _>("MatchingDeviceId"))
-        {
-            Ok(id) => is_mtt_adapter(&id),
-            Err(e) => {
-                log::debug!("Cannot confirm virtual display hardware ID: {}", e);
-                false
-            }
-        }
-    }
-
-    // Include disconnected outputs, unlike the active display enumeration.
-    fn outputs() -> Vec<(String, bool)> {
-        let mut list = Vec::new();
-        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
-        dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as _;
-        let mut index = 0;
-        while unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut dd, 0) } != 0 {
-            index += 1;
-            if dd.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER == 0
-                && String::from_utf16_lossy(&dd.DeviceString).starts_with(super::MTT_IDD_DEVICE_STRING)
-                && matches_driver(&dd)
-            {
-                let name = String::from_utf16_lossy(&dd.DeviceName).trim_end_matches('\0').to_owned();
-                list.push((name, dd.StateFlags & DISPLAY_DEVICE_ACTIVE != 0));
-            }
-        }
-        list
-    }
-
-    fn has_other_screen(name: &str) -> bool {
-        windows::get_device_names(None).iter().any(|n| !windows::is_device_name(n, name))
-    }
-
-    fn switch(name: &str, enable: bool) -> ResultType<()> {
-        if !outputs().iter().any(|(n, active)| n == name && *active != enable) {
-            bail!("Virtual output changed during setup.");
-        }
-        let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
-        dm.dmSize = std::mem::size_of::<DEVMODEW>() as _;
-        dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-        if enable {
-            dm.dmPelsWidth = 1920;
-            dm.dmPelsHeight = 1080;
-            if has_other_screen(name) {
-                let mut right = 0;
-                for display in windows::get_device_names(None) {
-                    let wide: Vec<_> = display.encode_utf16().collect();
-                    let mut current: DEVMODEW = unsafe { std::mem::zeroed() };
-                    current.dmSize = std::mem::size_of::<DEVMODEW>() as _;
-                    use winapi::um::winuser::{EnumDisplaySettingsW, ENUM_CURRENT_SETTINGS};
-                    if unsafe { EnumDisplaySettingsW(wide.as_ptr(), ENUM_CURRENT_SETTINGS, &mut current) } != 0 {
-                        right = right.max(unsafe { current.u1.s2().dmPosition.x } + current.dmPelsWidth as i32);
-                    }
-                }
-                unsafe { dm.u1.s2_mut().dmPosition.x = right };
-            }
-        } else if !has_other_screen(name) {
-            bail!("Refusing to disconnect the last display.");
-        }
-        let wide: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
-        let result = unsafe {
-            ChangeDisplaySettingsExW(
-                wide.as_ptr(), &mut dm, std::ptr::null_mut(),
-                CDS_UPDATEREGISTRY, std::ptr::null_mut(),
-            )
-        };
-        if result != DISP_CHANGE_SUCCESSFUL {
-            bail!("Virtual display mode change failed ({})", result);
+        if !driver_ready() {
+            bail!("Check ZeroVDD adapter and service in Windows.");
         }
         Ok(())
     }
 
+    fn control(args: &[&str]) -> ResultType<Value> {
+        if !driver_ready() {
+            bail!("ZeroVDD service or adapter is unavailable.");
+        }
+        let dir = system_path(r"SOFTWARE\Microsoft\Windows\CurrentVersion", "ProgramFilesDir")?
+            .join("ZeroVDD");
+        let cli = dir.join("zerovdd.exe");
+        let _lock = verified(&cli, CLI_HASH)?;
+        let output = Command::new(&cli).current_dir(&dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .arg("display").args(args).arg("--json").output()?;
+        if !output.status.success() {
+            bail!("ZeroVDD control failed ({})", output.status);
+        }
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
     pub fn plug_in_headless() -> ResultType<()> {
-        if get_monitor_count() == 0 {
-            plug_in_monitor()?;
+        // The service owns standby, including automatic departure when a
+        // physical monitor wakes. Never race it with a second display.
+        if !driver_ready() {
+            bail!("ZeroVDD service unavailable. Run Setup-Virtual-Display.cmd locally.");
         }
         Ok(())
     }
 
     pub fn plug_in_monitor() -> ResultType<()> {
+        attach(false)
+    }
+
+    fn attach(test: bool) -> ResultType<()> {
         let mut owned = OWNED.lock().unwrap();
-        let Some((name, _)) = outputs().into_iter().find(|(_, active)| !active) else {
-            bail!("No idle Virtual Display Driver output. Check Setup-Virtual-Display.cmd.");
-        };
-        if owned.as_ref().is_some_and(|n| n != &name && is_my_display(n)) {
-            bail!("Already using a virtual display.");
+        if owned.is_some() || get_monitor_count() != 0 {
+            bail!("A virtual display is already active.");
         }
-        switch(&name, true)?;
-        *owned = Some(name);
+        let id = uuid::Uuid::new_v4();
+        let guid = id.to_string();
+        let mut args = vec!["add", "1920x1080@60", "--name", "HdobbyDesk", "--guid", &guid, "--extend"];
+        if test {
+            args.extend(["--lease", "45"]);
+        }
+        let result = control(&args)?;
+        if result["monitor_guid"].as_str() != Some(guid.as_str()) || result["backend"] != "zerovdd-svc" {
+            bail!("Unexpected display identity.");
+        }
+        *owned = Some(id);
         Ok(())
     }
 
     pub fn reset_all() -> ResultType<()> {
         let mut owned = OWNED.lock().unwrap();
-        if let Some(name) = owned.as_ref() {
-            if is_my_display(name) {
-                if !has_other_screen(name) {
-                    return Ok(());
+        if let Some(id) = *owned {
+            let guid = id.to_string();
+            let displays = control(&["list"])?;
+            let Some(items) = displays.as_array() else {
+                bail!("Invalid ZeroVDD display list.");
+            };
+            if items.iter().any(|item| item["monitor_guid"] == guid) {
+                if windows::get_device_names(None).len() <= get_monitor_count() {
+                    bail!("Refusing to disconnect the last display.");
                 }
-                switch(name, false)?;
+                control(&["remove", "--guid", &guid])?;
             }
             *owned = None;
         }
@@ -614,17 +548,57 @@ pub mod mtt_idd {
     }
 
     pub fn get_monitor_count() -> usize {
-        outputs().iter().filter(|(_, active)| *active).count()
+        windows::get_device_names(Some(super::ZERO_IDD_DEVICE_STRING)).len()
     }
 
     pub fn owns_only_monitor(name: &str) -> bool {
-        OWNED.lock().unwrap().as_deref() == Some(name)
-            && windows::get_device_names(None).len() == 1
-            && is_my_display(name)
+        if !is_my_display(name) || windows::get_device_names(None).len() != 1 {
+            return false;
+        }
+        let devices = match control(&["list"]) {
+            Ok(list) => list,
+            Err(e) => {
+                log::warn!("Cannot identify virtual monitor: {}", e);
+                return false;
+            }
+        };
+        let Some([item]) = devices.as_array().map(Vec::as_slice) else {
+            return false;
+        };
+        let own = OWNED.lock().unwrap().map(|id| id.to_string());
+        headless_policy::may_fit(
+            item["active"].as_bool() == Some(true),
+            item["client_name"].as_str(),
+            item["monitor_guid"].as_str(),
+            own.as_deref(),
+        )
     }
 
     pub fn is_my_display(name: &str) -> bool {
-        outputs().iter().any(|(n, active)| *active && n == name)
+        windows::get_device_names(Some(super::ZERO_IDD_DEVICE_STRING))
+            .iter().any(|device| windows::is_device_name(device, name))
+    }
+
+    // Explicit local diagnostic. A short lease bounds recovery after a crash.
+    pub fn test_display() -> ResultType<()> {
+        let before = windows::get_device_names(None);
+        if before.is_empty() || get_monitor_count() != 0 {
+            bail!("Test requires an existing desktop without ZeroVDD screens.");
+        }
+        attach(true)?;
+        let attached = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            let current = windows::get_device_names(None);
+            get_monitor_count() == 1 && before.iter().all(|n| current.contains(n))
+        });
+        reset_all()?;
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            if attached && get_monitor_count() == 0 && windows::get_device_names(None) == before {
+                return Ok(());
+            }
+        }
+        bail!("Virtual display round trip failed.");
     }
 }
 
