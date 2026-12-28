@@ -107,6 +107,11 @@ jobs:
         run: '"$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"'
       - name: Check hybrid session keys
         run: cargo test --locked --release -p hdobby_pq
+      - name: Check headless policy
+        run: |
+          rustc --edition 2021 --test src/server/headless_policy.rs -o "$env:RUNNER_TEMP\headless.exe"
+          if ($LASTEXITCODE) { throw 'Headless policy compilation failed' }
+          & "$env:RUNNER_TEMP\headless.exe"
       - uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c
         if: steps.native-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -122,6 +127,9 @@ jobs:
       - name: Build complete application
         shell: bash
         run: python build.py --portable --flutter --hwcodec --skip-portable-pack
+      - name: Verify and bundle the x64 display driver
+        shell: pwsh
+        run: ./scripts/package_virtual_display.ps1 -Bundle flutter/build/windows/x64/runner/Release
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ inputs.candidate_patch != '' && 'HdobbyDesk-windows-x64-candidate-bundle' || 'HdobbyDesk-windows-x64-built-bundle' }}

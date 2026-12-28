@@ -483,17 +483,85 @@ pub mod amyuni_idd {
         Ok(())
     }
 
+    fn driver_ready() -> bool {
+        windows::get_display_drivers().iter()
+            .any(|(s, c)| s == super::AMYUNI_IDD_DEVICE_STRING && *c == 0)
+    }
+
+    /// Local setup only. An authenticated remote session may activate the
+    /// installed adapter, but must never trigger an elevation prompt.
+    pub fn prepare_driver() -> ResultType<()> {
+        if !super::is_virtual_display_supported() || !cfg!(target_arch = "x86_64") {
+            bail!("Requires Windows x64 build 19041 or later.");
+        }
+        if !crate::platform::is_elevated(None)? {
+            bail!("Run --install-virtual-display as administrator.");
+        }
+        let _guard = LOCK.lock().unwrap();
+        if driver_ready() {
+            return Ok(());
+        }
+        let exe = std::env::current_exe()?;
+        let Some(root) = exe.parent() else {
+            bail!("Missing application directory.");
+        };
+        let dir = root.join("usbmmidd_v2");
+        use sha2::{Digest, Sha256};
+        for (file, expected) in [
+            ("usbmmIdd.inf", "a8750ca15a86742f3012886c9932bb974158cd2d9779cf891c730d976a47726a"),
+            ("usbmmidd.cat", "470149c4cf9970ba59070aa7c9409c9f63a15727de99bab53e7e51f55310779f"),
+            (r"x64\usbmmIdd.dll", "dc135d675127113915a7e5aa9fe57c84edad6be41d0890b265ef124ab26ea9e3"),
+        ] {
+            let bytes = std::fs::read(dir.join(file))?;
+            if format!("{:x}", Sha256::digest(bytes)) != expected {
+                bail!("Driver integrity check failed for {}", file);
+            }
+        }
+        let mut reboot = false;
+        let inf = root.join(INF_PATH);
+        unsafe { win_device::install_driver(&inf.to_string_lossy(), HARDWARE_ID, &mut reboot)? };
+        if reboot {
+            bail!("Windows requires a restart to finish driver setup.");
+        }
+        // The driver's optional tenth slot can fit wide phones without
+        // replacing any existing modes or changing the default.
+        if let Err(e) = add_wide_mode() {
+            log::warn!("Keeping stock virtual screen modes: {}", e);
+        }
+        for _ in 0..50 {
+            if driver_ready() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        bail!("Adapter not ready. Check Device Manager and restart Windows.");
+    }
+
+    fn add_wide_mode() -> std::io::Result<()> {
+        use winreg::{enums::*, RegKey};
+        let modes = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\WUDF\Services\usbmmIdd\Parameters\Monitors",
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+        )?;
+        match modes.get_raw_value("9") {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                modes.set_value("9", &"2304,1080")
+            }
+            Err(e) => Err(e),
+            Ok(_) => Ok(()),
+        }
+    }
+
     // If the driver is installed by "deviceinstaller64.exe", the driver will be installed asynchronously.
     // The caller must wait some time before using the driver.
     fn check_install_driver(is_async: &mut bool) -> ResultType<()> {
         let _l = LOCK.lock().unwrap();
-        let drivers = windows::get_display_drivers();
-        if drivers
-            .iter()
-            .any(|(s, c)| s == super::AMYUNI_IDD_DEVICE_STRING && *c == 0)
-        {
+        if driver_ready() {
             *is_async = false;
             return Ok(());
+        }
+        if !crate::platform::is_installed() {
+            bail!("No monitor. Run --install-virtual-display as administrator once on this PC.");
         }
 
         if let Ok(Some(work_dir)) = get_deviceinstaller64_work_dir() {
@@ -596,10 +664,12 @@ pub mod amyuni_idd {
             }
         }
         // Workaround for the issue that we can't set the default the resolution.
-        if let Ok(old_connectivity_old) = reg_connectivity_old {
-            std::thread::spawn(move || {
-                try_reset_resolution_on_first_plug_in(old_connectivity_old.len(), 1920, 1080);
-            });
+        if add && wait_timeout.is_none() {
+            if let Ok(old_connectivity_old) = reg_connectivity_old {
+                std::thread::spawn(move || {
+                    try_reset_resolution_on_first_plug_in(old_connectivity_old.len(), 1920, 1080);
+                });
+            }
         }
 
         Ok(())
@@ -636,12 +706,15 @@ pub mod amyuni_idd {
         drop(tm);
 
         let mut is_async = false;
-        if let Err(e) = check_install_driver(&mut is_async) {
-            log::error!("Failed to install driver: {}", e);
-            bail!("Failed to install driver.");
+        check_install_driver(&mut is_async)?;
+        plug_in_monitor_(true, is_async, Some(Duration::from_millis(3_000)))?;
+        let names = windows::get_device_names(Some(super::AMYUNI_IDD_DEVICE_STRING));
+        if let [name] = names.as_slice() {
+            if let Err(e) = crate::platform::change_resolution(name, 1920, 1080) {
+                log::warn!("Using driver default resolution: {}", e);
+            }
         }
-
-        plug_in_monitor_(true, is_async, Some(Duration::from_millis(3_000)))
+        Ok(())
     }
 
     pub fn plug_in_monitor() -> ResultType<()> {
@@ -727,6 +800,12 @@ pub mod amyuni_idd {
     #[inline]
     pub fn get_monitor_count() -> usize {
         windows::get_device_names(Some(super::AMYUNI_IDD_DEVICE_STRING)).len()
+    }
+
+    pub fn owns_only_monitor(name: &str) -> bool {
+        VIRTUAL_DISPLAY_COUNT.load(atomic::Ordering::SeqCst) == 1
+            && windows::get_device_names(None).len() == 1
+            && is_my_display(name)
     }
 
     #[inline]
