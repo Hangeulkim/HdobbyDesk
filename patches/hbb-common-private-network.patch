@@ -66,7 +66,7 @@ index 761d916..ebe48e7 100644
 +    Ok(output)
 +}
 diff --git a/src/config.rs b/src/config.rs
-index 1391ed4..2a7ad72 100644
+index 1391ed4..2ccc497 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -34,0 +35,2 @@ use permanent_password::{
@@ -83,7 +83,19 @@ index 1391ed4..2a7ad72 100644
 -pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 +pub const RENDEZVOUS_SERVERS: &[&str] = &[];
 +pub const RS_PUB_KEY: &str = "";
-@@ -914,20 +916,5 @@ impl Config {
+@@ -782,0 +785,6 @@ impl Config {
++    #[cfg(windows)]
++    pub fn portable_dir() -> &'static std::sync::OnceLock<PathBuf> {
++        static PORTABLE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
++        &PORTABLE_DIR
++    }
++
+@@ -783,0 +792,4 @@ impl Config {
++        #[cfg(windows)]
++        if let Some(dir) = Self::portable_dir().get() {
++            return dir.join(p);
++        }
+@@ -914,20 +926,5 @@ impl Config {
 -        let mut rendezvous_server = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
 -        if rendezvous_server.is_empty() {
 -            rendezvous_server = Self::get_option("custom-rendezvous-server");
@@ -109,7 +121,7 @@ index 1391ed4..2a7ad72 100644
 +            .next()
 +            .map(|server| crate::socket_client::check_port(server, RENDEZVOUS_PORT))
 +            .unwrap_or_default()
-@@ -937,24 +924,8 @@ impl Config {
+@@ -937,24 +934,8 @@ impl Config {
 -        let s = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
 -        if !s.is_empty() {
 -            return vec![s];
@@ -142,31 +154,31 @@ index 1391ed4..2a7ad72 100644
 +        ])
 +        .into_iter()
 +        .collect()
-@@ -1704,0 +1676,5 @@ impl PeerConfig {
+@@ -1704,0 +1686,5 @@ impl PeerConfig {
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]
 +    fn migrate_adaptive_view_style(&mut self) -> bool {
 +        migrate_legacy_desktop_view_style(&mut self.view_style, &mut self.ui_flutter)
 +    }
 +
-@@ -1722,0 +1699,4 @@ impl PeerConfig {
+@@ -1722,0 +1709,4 @@ impl PeerConfig {
 +                #[cfg(not(any(target_os = "android", target_os = "ios")))]
 +                {
 +                    store = config.migrate_adaptive_view_style() || store;
 +                }
-@@ -1918 +1898 @@ impl PeerConfig {
+@@ -1918 +1908 @@ impl PeerConfig {
 -            .map(|(id, t, p)| {
 +            .map(|(id, t, _)| {
-@@ -1920,3 +1900,3 @@ impl PeerConfig {
+@@ -1920,3 +1910,3 @@ impl PeerConfig {
 -                if c.info.platform.is_empty() {
 -                    fs::remove_file(p).ok();
 -                }
 +                // Pairing and preferences can be saved before the first connection.
 +                // An empty platform hides the entry from history; it does not make
 +                // the user's settings disposable. Removal must stay explicit.
-@@ -2368 +2348 @@ impl UserDefaultConfig {
+@@ -2368 +2358 @@ impl UserDefaultConfig {
 -            keys::OPTION_VIEW_STYLE => self.get_string(key, "original", vec!["adaptive"]),
 +            keys::OPTION_VIEW_STYLE => self.get_string(key, "adaptive", vec!["original"]),
-@@ -3932,0 +3913,23 @@ mod tests {
+@@ -3932,0 +3923,23 @@ mod tests {
 +    #[test]
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]
 +    fn test_legacy_desktop_view_style_migrates_once_without_touching_resolution() {

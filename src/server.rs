@@ -299,11 +299,21 @@ pub async fn accept_connection(
     secure: bool,
     meta: ConnectionMeta,
 ) {
-    if accept_connection_(server, socket, secure, meta)
-        .await
-        .is_err()
-    {
-        log::warn!("Failed to accept a connection");
+    if let Err(err) = accept_connection_(server, socket, secure, meta).await {
+        // Only log fixed diagnostic categories, never remote input or credentials.
+        let detail = err.to_string();
+        let phase = match detail.as_str() {
+            "Failed to receive public key" => "peer closed before key exchange",
+            "Peer closed during device authentication" => "peer closed before device proof",
+            "Controller declined pairing" => "controller declined",
+            "Local pairing declined" => "host declined or unavailable",
+            "Device pairing timed out" => "approval expired",
+            "invalid platform proof" | "invalid device proof" => "invalid device proof",
+            "Hardware device proof required for first-use pairing" => "missing hardware proof",
+            s if s.starts_with("TPM operation failed") => "TPM unavailable",
+            _ => "transport or authentication error",
+        };
+        log::warn!("Failed to accept a connection: {}", phase);
     }
 }
 

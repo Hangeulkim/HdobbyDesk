@@ -172,11 +172,19 @@ jobs:
           Copy-Item LICENCE dist/LICENSE
           python scripts/check_release_symbols.py "$bundle"
           if ($LASTEXITCODE) { throw 'Release symbol check failed' }
+          # Only shipped bundles opt in. Never package a runtime profile.
+          if (Test-Path "$bundle/HdobbyDesk-data") { throw 'Unexpected portable data' }
+          Set-Content -LiteralPath "$bundle/HdobbyDesk.portable" -Value 'folder-v1' -Encoding ascii
           Compress-Archive -Path "$bundle/*" -DestinationPath dist/HdobbyDesk-windows-x64-preview.zip
           python -m pip install brotli==1.1.0
           python libs/portable/generate.py -f "$bundle" -o libs/portable -e "$bundle/hdobbydesk.exe" -l 6
           if ($LASTEXITCODE -ne 0) { throw 'Portable EXE packaging failed' }
           Copy-Item target/release/hdobbydesk-portable-packer.exe dist/HdobbyDesk-windows-x64.exe
+          # Run only after creating both archives. No network or device needed.
+          $profile = Join-Path $bundle 'HdobbyDesk-data/config'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          $probe = Start-Process (Join-Path $bundle 'hdobbydesk.exe') -ArgumentList '--version' -WindowStyle Hidden -PassThru
+          if (!$probe.WaitForExit(20000) -or !(Get-Acl $profile).AreAccessRulesProtected) { throw 'Portable profile ACL check failed' }
           $hashes = Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Get-FileHash -Algorithm SHA256
           $hashes | ForEach-Object { "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))" } | Set-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

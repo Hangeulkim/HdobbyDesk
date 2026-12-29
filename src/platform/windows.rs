@@ -98,6 +98,8 @@ use windows_service::{
 use winreg::{enums::*, RegKey};
 
 mod acl;
+mod portable_profile;
+pub(crate) use portable_profile::init_portable_profile;
 pub(crate) use acl::current_process_user_sid_string;
 pub use acl::{
     set_path_permission, set_path_permission_for_machine_identity,
@@ -1606,6 +1608,11 @@ fn get_install_info_with_subkey(subkey: String) -> (String, String, String, Stri
 }
 
 pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String> {
+    // XCOPY copies the complete source tree. Never install a user profile.
+    let source = Path::new(src_raw).parent().ok_or_else(|| anyhow!("Missing source folder"))?;
+    if source.join("HdobbyDesk-data").try_exists()? {
+        bail!("Install from a fresh bundle without portable data");
+    }
     let main_raw = format!(
         "XCOPY \"{}\" \"{}\" /Y /E /H /C /I /K /R /Z",
         PathBuf::from(src_raw)

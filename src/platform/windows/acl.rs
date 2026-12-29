@@ -285,6 +285,14 @@ pub fn set_path_permission_for_portable_service_shmem_file(path: &Path) -> Resul
 /// can read, replace, or delete it. The owner is also reset to Administrators,
 /// preventing a pre-existing ordinary-user owner from restoring a broad DACL.
 pub fn set_path_permission_for_machine_identity(path: &Path, expect_dir: bool) -> ResultType<()> {
+    protect_identity(path, expect_dir, None)
+}
+
+pub(super) fn protect_portable_profile(path: &Path) -> ResultType<()> {
+    protect_identity(path, true, Some(current_process_user_sid_string()?))
+}
+
+fn protect_identity(path: &Path, expect_dir: bool, user: Option<String>) -> ResultType<()> {
     let metadata = fs::symlink_metadata(path).map_err(|e| {
         anyhow!(
             "Failed to inspect machine identity ACL target '{}': {}",
@@ -306,7 +314,7 @@ pub fn set_path_permission_for_machine_identity(path: &Path, expect_dir: bool) -
     }
 
     let local_system_sid = sid_string_to_local_alloc_guard("S-1-5-18")?;
-    let administrators_sid = sid_string_to_local_alloc_guard("S-1-5-32-544")?;
+    let owner_sid = sid_string_to_local_alloc_guard(user.as_deref().unwrap_or("S-1-5-32-544"))?;
     let inherit_flags = if expect_dir {
         ACE_FLAGS(OBJECT_INHERIT_ACE.0 | CONTAINER_INHERIT_ACE.0)
     } else {
@@ -320,10 +328,10 @@ pub fn set_path_permission_for_machine_identity(path: &Path, expect_dir: bool) -
             false,
         ),
         make_sid_trustee_entry(
-            administrators_sid.as_sid_ptr(),
+            owner_sid.as_sid_ptr(),
             FILE_ALL_ACCESS.0,
             inherit_flags,
-            true,
+            user.is_none(),
         ),
     ];
 
@@ -344,15 +352,16 @@ pub fn set_path_permission_for_machine_identity(path: &Path, expect_dir: bool) -
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let security_info = DACL_SECURITY_INFORMATION
-        | PROTECTED_DACL_SECURITY_INFORMATION
-        | OWNER_SECURITY_INFORMATION;
+    let mut security_info = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    if user.is_none() {
+        security_info |= OWNER_SECURITY_INFORMATION;
+    }
     let set_named_result = unsafe {
         SetNamedSecurityInfoW(
             PCWSTR::from_raw(path_utf16.as_ptr()),
             SE_FILE_OBJECT,
             security_info,
-            Some(PSID(administrators_sid.as_sid_ptr())),
+            user.is_none().then_some(PSID(owner_sid.as_sid_ptr())),
             None,
             Some(new_acl),
             None,
