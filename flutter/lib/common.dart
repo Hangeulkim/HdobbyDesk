@@ -1186,6 +1186,41 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     VoidCallback? onSubmit,
     int? submitTimeout}) {
   dialogManager.dismissAll();
+  if (type == 'pq-pair') {
+    var answered = false;
+    dialogManager.show(
+      (setState, close, context) {
+        final ko = hdobbyLanguage(context).startsWith('ko');
+        void answer(bool allow) {
+          if (answered) return;
+          answered = true;
+          close();
+          unawaited(bind.sessionSetCommon(
+              sessionId: sessionId,
+              key: 'pq-pair',
+              value: allow ? '$title:Y' : '$title:N'));
+        }
+        return CustomAlertDialog(
+          title: Text(ko ? '새 기기 등록' : 'Pair this device'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            FittedBox(child: Text(text, style: const TextStyle(
+                fontSize: 23, fontWeight: FontWeight.bold, letterSpacing: 1))),
+            const SizedBox(height: 16),
+            Text(ko
+                ? 'PC에 표시된 번호가 모두 같을 때만 양쪽에서 승인하세요. 90초 안에 확인하면 다음부터 이 기기를 기억합니다.'
+                : 'Compare every group on the PC. Approve on both devices within 90 seconds only if they match. This pairing will be remembered.'),
+          ]),
+          actions: [
+            dialogButton(ko ? '취소' : 'Cancel', onPressed: () => answer(false), isOutline: true),
+            dialogButton(ko ? '번호가 같아요' : 'Codes match', onPressed: () => answer(true)),
+          ],
+          onCancel: () => answer(false),
+        );
+      },
+      tag: 'pq-pair-$title',
+    );
+    return;
+  }
   if (type.contains('insecure-connection')) {
     Future<void> closeSession() async {
       await bind.sessionSetCommon(

@@ -205,3 +205,32 @@ async fn login_waits_for_authenticated_key_confirmation() {
         .unwrap();
     assert!(task.await.unwrap().is_err());
 }
+
+#[tokio::test]
+async fn pairing_requires_both_confirmations_and_uses_matching_fresh_codes() {
+    use crate::pq_session::{direct_client, direct_host, with_prompt};
+    let mut previous = None;
+    for (host_ok, client_ok) in [(true, true), (true, true), (true, false), (false, true)] {
+        let (mut client, mut server) = streams().await;
+        let (host_tx, mut host_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (client_tx, mut client_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (accepted, connected) = tokio::join!(
+            with_prompt(move |code, reply| {
+                host_tx.send(code).unwrap();
+                let _ = reply.send(host_ok);
+            }, direct_host(&mut server)),
+            with_prompt(move |code, reply| {
+                client_tx.send(code).unwrap();
+                let _ = reply.send(client_ok);
+            }, direct_client(&mut client, "first-device"))
+        );
+        assert_eq!(accepted.is_ok(), host_ok && client_ok);
+        assert_eq!(connected.is_ok(), host_ok && client_ok);
+        if host_ok && client_ok {
+            let code = host_rx.try_recv().unwrap();
+            assert_eq!(code, client_rx.try_recv().unwrap());
+            assert_ne!(previous.as_ref(), Some(&code));
+            previous = Some(code);
+        }
+    }
+}

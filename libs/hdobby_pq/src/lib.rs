@@ -169,6 +169,11 @@ pub fn device_pin(ml: &[u8; 32], platform: &[u8]) -> [u8; 32] {
         .chain_update(platform).finalize().into()
 }
 
+/// Only use after verify_device has verified the full proof.
+pub fn has_platform_proof(proof: &[u8]) -> bool {
+    proof.len() == VK + SIG + 65 + 64
+}
+
 impl Keys {
     fn challenge(&self, host: bool, pin: &[u8; 32]) -> [u8; 32] {
         Sha256::new().chain_update(b"HdobbyDesk/proof/v3")

@@ -3179,6 +3179,18 @@ pub fn main_set_common(_key: String, _value: String) {
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        if key == "pq-pair" {
+            let Some((request, answer)) = value.split_once(':') else { return };
+            let mut login = s.lc.write().unwrap();
+            if login.pair_request.as_ref().is_some_and(|(id, _)| id == request) {
+                if let Some((_, tx)) = login.pair_request.take() {
+                    if tx.send(answer == "Y").is_err() {
+                        log::debug!("Pairing request has expired");
+                    }
+                }
+            }
+            return;
+        }
         if key == "continue-insecure-connection"
         {
             s.continue_insecure_connection(value == "Y");

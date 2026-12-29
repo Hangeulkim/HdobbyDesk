@@ -1098,6 +1098,16 @@ class FfiModel with ChangeNotifier {
       String link, bool hasRetry, OverlayDialogManager dialogManager,
       {bool? hasCancel}) async {
     final rawError = text;
+    if (text.contains('unsupported PQ handshake') ||
+        text.startsWith('Missing or mismatched host fingerprint') ||
+        text.startsWith('Pairing closed.')) {
+      final ko = ui.PlatformDispatcher.instance.locale.languageCode.startsWith('ko');
+      text = text.startsWith('Missing or mismatched')
+          ? (ko ? '저장된 PC 지문과 다릅니다. PC에서 지문을 직접 확인하세요.'
+              : 'Host fingerprint changed. Verify it on the host itself.')
+          : (ko ? '기기 인증을 완료하지 못했습니다. 양쪽 모두 2160 이상으로 업데이트한 뒤 다시 연결하세요.'
+              : 'Pairing failed. Update both devices to 2160 or later and reconnect.');
+    }
     final manualDirectRetry = directConnectionCanRetry(text);
     final retryable = (hasRetry || manualDirectRetry) &&
         (!(parent.target?.serverModel.directOnly ?? true) ||

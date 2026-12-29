@@ -207,7 +207,21 @@ impl Client {
         debug_assert!(peer == interface.get_id());
         interface.update_direct(None);
         interface.update_received(false);
-        match Self::_start(peer, key, token, conn_type, interface.clone()).await {
+        let ui = interface.clone();
+        let prompt = move |code: String, reply: oneshot::Sender<bool>| {
+            let request = Uuid::new_v4().to_string();
+            let login = ui.get_lch();
+            {
+                let mut state = login.write().unwrap();
+                if state.pair_request.as_ref().is_some_and(|(_, tx)| !tx.is_closed()) {
+                    return;
+                }
+                state.pair_request = Some((request.clone(), reply));
+            }
+            ui.msgbox("pq-pair", &request, &code, "");
+        };
+        let start = Self::_start(peer, key, token, conn_type, interface.clone());
+        match crate::pq_session::with_prompt(prompt, start).await {
             Err(err) => {
                 let err_str = err.to_string();
                 if err_str.starts_with("Failed") {
@@ -1696,6 +1710,7 @@ struct ConnToken {
 /// Login config handler for [`Client`].
 #[derive(Default)]
 pub struct LoginConfigHandler {
+    pub(crate) pair_request: Option<(String, oneshot::Sender<bool>)>,
     id: String,
     pub conn_type: ConnType,
     pub is_terminal_admin: bool,
