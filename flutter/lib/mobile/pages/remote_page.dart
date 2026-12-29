@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_hbb/hdobby/android_typing_bar.dart';
 import 'package:flutter_hbb/hdobby/keyboard_viewport.dart';
 import 'package:flutter_hbb/hdobby/input_helper.dart';
 import 'package:hdobby_input/hdobby_input.dart' show SoftKeyboardEdit;
@@ -66,6 +67,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
   bool _showBar = !isWebDesktop;
   Timer? _toolbarTimer;
+  Timer? _restoreFullscreen;
+
+  void _hideTypingBar({bool menu = false}) {
+    setState(() {
+      _dismissRemoteKeyboard();
+      if (menu) _showBar = true;
+    });
+    gFFI.invokeMethod("enable_soft_keyboard", false);
+    if (menu) _scheduleToolbarHide();
+  }
 
   void _scheduleToolbarHide() {
     _toolbarTimer?.cancel();
@@ -174,6 +185,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   Future<void> dispose() async {
     _toolbarTimer?.cancel();
+    _restoreFullscreen?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
     // after several awaits (canvas save, image update, the `enable_soft_keyboard`
@@ -293,8 +305,25 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void onSoftKeyboardChanged(bool visible) {
     if (!mounted) return;
     if (!visible && _showEdit && isAndroid) _dismissRemoteKeyboard();
+    _restoreFullscreen?.cancel();
+    if (isAndroid) {
+      if (visible) {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+            overlays: [SystemUiOverlay.bottom]);
+      } else {
+        // Android ignores fullscreen requests for one second after IME dismissal.
+        _restoreFullscreen = Timer(const Duration(milliseconds: 1100), () {
+          if (mounted && !keyboardVisibilityController.isVisible &&
+              ModalRoute.of(context)?.isCurrent == true) {
+            SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+          }
+        });
+      }
+    }
     if (!visible) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (!isAndroid) {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      }
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
       if (gFFI.chatModel.chatWindowOverlayEntry == null &&
           gFFI.ffiModel.pi.version.isNotEmpty) {
@@ -320,8 +349,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _iosKeyboardWorkaroundTimer = null;
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: isAndroid ? [] : SystemUiOverlay.values);
+        if (!isAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        }
         _mobileFocusNode.requestFocus();
       });
     }
@@ -509,8 +540,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       setState(() => _showEdit = true);
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: isAndroid ? [] : SystemUiOverlay.values);
+        if (!isAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        }
         _mobileFocusNode.requestFocus();
       });
     });
@@ -528,8 +561,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         keyboardVisibilityController.isVisible && _showEdit;
     final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
 
-    return WillPopScope(
+    final page = WillPopScope(
       onWillPop: () async {
+        if (isAndroid && _showEdit) {
+          _hideTypingBar();
+          return false;
+        }
         clientClose(sessionId, gFFI);
         return false;
       },
@@ -588,11 +625,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 ],
               )),
           body: Obx(
-            () => getRawPointerAndKeyBody(Overlay(
-              initialEntries: [
-                OverlayEntry(builder: (context) {
+            () => getRawPointerAndKeyBody(Overlay.wrap(
+                child: Builder(builder: (context) {
                   return Container(
-                    color: kColorCanvas,
+                    color: isAndroid ? remoteNavColor : kColorCanvas,
                     child: isWebDesktop
                         ? getBodyForDesktopWithListener()
                         : SafeArea(
@@ -610,7 +646,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                   gFFI.canvasModel.updateViewStyle();
                                 });
                               }
-                              return Listener(
+                              final surface = Listener(
                                 onPointerUp: (_) => _collapseToolbar(),
                                 child: inputModel.isPhysicalMouse.value
                                     ? getBodyForMobile()
@@ -619,14 +655,28 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                         ffi: gFFI,
                                       ),
                               );
+                              if (!isAndroid) return surface;
+                              // The shortcut strip must not send gestures to the PC.
+                              return Stack(fit: StackFit.expand, children: [
+                                surface,
+                                KeyHelpTools(
+                                  onHide: _hideTypingBar,
+                                  onMenu: () => _hideTypingBar(menu: true),
+                                  keyboardIsVisible: keyboardIsVisible,
+                                  showGestureHelp: false,
+                                ),
+                              ]);
                             }),
                           ),
                   );
-                })
-              ],
+                }),
             )),
           )),
     );
+    return isAndroid
+        ? AnnotatedRegion<SystemUiOverlayStyle>(
+            value: remoteNavStyle, child: page)
+        : page;
   }
 
   Widget getRawPointerAndKeyBody(Widget child) {
@@ -807,7 +857,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               right: 10,
               child: QualityMonitor(gFFI.qualityMonitorModel),
             ),
-            KeyHelpTools(
+            if (!isAndroid) KeyHelpTools(
                 onHide: () {
                   setState(_dismissRemoteKeyboard);
                   gFFI.invokeMethod("enable_soft_keyboard", false);
@@ -1071,8 +1121,9 @@ class KeyHelpTools extends StatefulWidget {
   bool get requestShow => keyboardIsVisible || (!isAndroid && showGestureHelp);
 
   final VoidCallback onHide;
+  final VoidCallback? onMenu;
   KeyHelpTools(
-      {required this.keyboardIsVisible, required this.showGestureHelp, required this.onHide});
+      {this.onMenu, required this.keyboardIsVisible, required this.showGestureHelp, required this.onHide});
 
   @override
   State<KeyHelpTools> createState() => _KeyHelpToolsState();
@@ -1090,8 +1141,8 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
       {bool? active, IconData? icon}) {
     return TextButton(
         style: TextButton.styleFrom(
-          minimumSize: Size(0, 0),
-          padding: EdgeInsets.symmetric(vertical: 10, horizontal: 9.75),
+          minimumSize: isAndroid ? const Size(44, shortcutHeight) : Size(0, 0),
+          padding: isAndroid ? const EdgeInsets.symmetric(horizontal: 8) : EdgeInsets.symmetric(vertical: 10, horizontal: 9.75),
           //adds padding inside the button
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           //limits the touch area to the button area
@@ -1101,9 +1152,9 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
           backgroundColor: active == true ? MyTheme.accent80 : null,
         ),
         child: icon != null
-            ? Icon(icon, size: 14, color: Colors.white)
+            ? Icon(icon, size: isAndroid ? 22 : 14, color: Colors.white)
             : Text(translate(text),
-                style: TextStyle(color: Colors.white, fontSize: 11)),
+                style: TextStyle(color: Colors.white, fontSize: isAndroid ? 14 : 11)),
         onPressed: onPressed);
   }
 
@@ -1269,26 +1320,30 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
       }),
     ];
     if (isAndroid) {
-      return _androidStrip(Container(
+      return _androidStrip(AndroidTypingBar(
         key: _key,
-        height: shortcutHeight,
-        color: const Color(0xFF171A20),
-        child: Row(children: [
-          Expanded(child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              ...modifiers,
-              ...keys,
-              if (_fn) ...fn.where((item) => item is! SizedBox),
-              if (_more) ...more.where((item) => item is! SizedBox),
-            ]),
-          )),
-          IconButton(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: const Icon(Icons.keyboard_hide, color: Colors.white, size: 21),
-            onPressed: widget.onHide,
-          ),
-        ]),
+        onHide: widget.onHide,
+        onMenu: widget.onMenu!,
+        panel: _fn ? 'fn' : (_more ? 'more' : 'main'),
+        children: [
+          if (_fn || _more) ...[
+            ...keys,
+            ...(_fn ? fn : more).where((item) => item is! SizedBox),
+          ] else ...[
+            ...modifiers,
+            wrap('Esc', () => inputModel.inputKey('VK_ESCAPE')),
+            wrap('Tab', () => inputModel.inputKey('VK_TAB')),
+            for (final arrow in const {
+              'VK_LEFT': Icons.keyboard_arrow_left,
+              'VK_UP': Icons.keyboard_arrow_up,
+              'VK_DOWN': Icons.keyboard_arrow_down,
+              'VK_RIGHT': Icons.keyboard_arrow_right,
+            }.entries)
+              wrap('', () => inputModel.inputKey(arrow.key), icon: arrow.value),
+            wrap('Enter', () => inputModel.inputKey('VK_ENTER')),
+            ...keys,
+          ],
+        ],
       ));
     }
     final space = size.width > 320 ? 4.0 : 2.0;
