@@ -616,6 +616,14 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
       );
     }
 
+    if (isAndroid && !bind.isCustomClient()) {
+      enhancementsTiles.add(SettingsTile(
+        title: Text(hdobbyLanguage(context).startsWith('ko')
+            ? '지금 업데이트 확인' : 'Check for updates now'),
+        trailing: const Icon(Icons.system_update),
+        onPressed: (ctx) => checkAndroidUpdateNow(ctx),
+      ));
+    }
     if (isAndroid && !bind.isCustomClient() && _checkUpdateOnStartup) {
       enhancementsTiles.add(SettingsTile.switchTile(
         initialValue: mainGetLocalBoolOptionSync(kOptionAllowAutoUpdate),

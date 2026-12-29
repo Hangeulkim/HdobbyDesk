@@ -7,6 +7,10 @@ import 'package:pointycastle/export.dart';
 const releasePin =
     'f36f9b186e98fee9d7841a5cf132a39bfe6ac920f5be227a650c91fa23a0354c';
 
+// SHA-256 of the Android release signer's RSA modulus, never a private key.
+const androidReleasePin =
+    'cc5a25bd700c088641cff776d4c10747045bc661bf013d3e1b9512d608b80bf1';
+
 enum UpdateMode { off, notify, install }
 
 UpdateMode updateMode(bool check, bool install) => !check
@@ -25,13 +29,16 @@ class VerifiedRelease {
     final lines = raw.split('\n');
     if (lines.length != 4 || lines.last.isNotEmpty) return null;
     final fields = lines.first.split(' ');
+    final androidSigner = channel == 'android' && lines[1].length == 768;
+    final pin = androidSigner ? androidReleasePin : releasePin;
     if (fields.length != 4 ||
         fields[0] != 'hdobby-v1' ||
         fields[1] != channel ||
         !RegExp(r'^[1-9][0-9]{0,9}$').hasMatch(fields[2]) ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(fields[3]) ||
-        !RegExp(r'^[0-9A-F]{1024}$').hasMatch(lines[1]) ||
-        sha256.convert(ascii.encode(lines[1])).toString() != releasePin) {
+        lines[1].length != (androidSigner ? 768 : 1024) ||
+        !RegExp(r'^[0-9A-F]+$').hasMatch(lines[1]) ||
+        sha256.convert(ascii.encode(lines[1])).toString() != pin) {
       return null;
     }
     final build = int.parse(fields[2]);
@@ -43,7 +50,7 @@ class VerifiedRelease {
         ..init(false, PublicKeyParameter<RSAPublicKey>(key));
       final message = Uint8List.fromList(ascii.encode(lines.first + '\n'));
       final signature = base64Decode(lines[2]);
-      if (signature.length != 512 ||
+      if (signature.length != (androidSigner ? 384 : 512) ||
           !verifier.verifySignature(message, RSASignature(signature))) {
         return null;
       }

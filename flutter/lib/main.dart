@@ -181,7 +181,10 @@ void runMainApp(bool startService) async {
 
 void runMobileApp() async {
   await initEnv(kAppTypeMain);
-  if (!isWeb && isAndroid && !bind.isCustomClient()) scheduleReleaseCheck();
+  if (!isWeb && isAndroid) {
+    unawaited(cleanupAndroidUpdates());
+    if (!bind.isCustomClient()) scheduleReleaseCheck();
+  }
   if (isAndroid) androidChannelInit();
   if (isAndroid) platformFFI.syncAndroidServiceAppDirConfigPath();
   draggablePositions.load();
