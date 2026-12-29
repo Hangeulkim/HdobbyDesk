@@ -2,6 +2,7 @@ import '../../hdobby/updates.dart';
 import '../../hdobby/settings_dialog.dart';
 import '../../hdobby/about.dart';
 import 'dart:async';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -1107,7 +1108,12 @@ void showAbout(OverlayDialogManager dialogManager) {
           korean: hdobbyLanguage(context).startsWith('ko'),
           appName: bind.mainGetAppNameSync())),
       content: Wrap(direction: Axis.vertical, spacing: 12, children: [
-        Text('Version: $version'),
+        FutureBuilder<PackageInfo>(
+          future: PackageInfo.fromPlatform(),
+          builder: (_, snapshot) => Text(snapshot.hasData
+              ? 'Version: $version (${snapshot.data!.buildNumber})'
+              : 'Version: $version'),
+        ),
         TextButton(
           onPressed: () => showHdobbyNotices(context,
               korean: hdobbyLanguage(context).startsWith('ko')),

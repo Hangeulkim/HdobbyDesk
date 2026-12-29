@@ -13,6 +13,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/hdobby/headless_resolution.dart';
+import 'package:flutter_hbb/hdobby/keyboard_viewport.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/cm_file_model.dart';
@@ -2455,7 +2456,53 @@ class CanvasModel with ChangeNotifier {
   static double get bottomToEdge =>
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
+  Size? _typingViewport;
+  Size? _typingDisplay;
+  Size? _beforeTypingSize;
+
+  // Paint, cursor and touch input all read this same canvas transform.
+  void updateAndroidTypingViewport(Size available, bool visible) {
+    final display = Size(getDisplayWidth().toDouble(), getDisplayHeight().toDouble());
+    if (!visible) {
+      if (_typingViewport == null) return;
+      _typingViewport = null;
+      final restore = display == _typingDisplay &&
+          _beforeTypingSize?.width == available.width;
+      _size = restore ? _beforeTypingSize! : available;
+      _typingDisplay = _beforeTypingSize = null;
+      if (restore && _offsetBeforeMobileSoftKeyboard != null &&
+          _scaleBeforeMobileSoftKeyboard != null) {
+        _x = _offsetBeforeMobileSoftKeyboard!.dx;
+        _y = _offsetBeforeMobileSoftKeyboard!.dy;
+        _scale = _scaleBeforeMobileSoftKeyboard!;
+        notifyListeners();
+      } else {
+        _lastViewStyle = ViewStyle.defaultViewStyle();
+        updateViewStyle();
+      }
+      _offsetBeforeMobileSoftKeyboard = null;
+      _scaleBeforeMobileSoftKeyboard = null;
+      return;
+    }
+    final viewport = typingViewport(available);
+    if (viewport == _typingViewport && display == _typingDisplay) return;
+    final fit = fitWhileTyping(display, viewport,
+        _scaleBeforeMobileSoftKeyboard ?? _scale);
+    if (fit == null) return;
+    if (_typingViewport == null) {
+      saveMobileOffsetBeforeSoftKeyboard();
+      _beforeTypingSize = _size;
+    }
+    _typingViewport = _size = viewport;
+    _typingDisplay = display;
+    _scale = fit.scale;
+    _x = fit.offset.dx;
+    _y = fit.offset.dy;
+    notifyListeners();
+  }
+
   Size getSize() {
+    if (isAndroid && _typingViewport != null) return _typingViewport!;
     final mediaData = MediaQueryData.fromView(ui.window);
     final size = mediaData.size;
     // If minimized, w or h may be negative here.
@@ -2468,7 +2515,7 @@ class CanvasModel with ChangeNotifier {
       // bottom overlay (e.g. key-help tools) so the canvas is not covered.
       h = h -
           mediaData.viewInsets.bottom -
-          (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ??
+          (isAndroid ? 0.0 : parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ??
               0);
       // Orientation-specific handling:
       //  - Portrait: additionally subtract top padding (e.g. status bar / notch)
@@ -2886,6 +2933,7 @@ class CanvasModel with ChangeNotifier {
     _y = 0;
     _scale = 1.0;
     _lastViewStyle = ViewStyle.defaultViewStyle();
+    _typingViewport = _typingDisplay = _beforeTypingSize = null;
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileRestoreCanvasOffset?.cancel();
     _offsetBeforeMobileSoftKeyboard = null;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_hbb/hdobby/keyboard_viewport.dart';
 import 'package:flutter_hbb/hdobby/input_helper.dart';
 import 'package:hdobby_input/hdobby_input.dart' show SoftKeyboardEdit;
 
@@ -536,11 +537,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           // Keep the remote image in the same coordinate space while the
           // transient toolbar opens and closes over it.
           extendBody: isAndroid,
+          resizeToAvoidBottomInset: true,
           // workaround for https://github.com/rustdesk/rustdesk/issues/3131
           floatingActionButtonLocation: keyboardIsVisible
               ? FABLocation(FloatingActionButtonLocation.endFloat, 0, -8)
               : null,
-          floatingActionButton: !showActionButton
+          floatingActionButton: !showActionButton || (isAndroid && keyboardIsVisible)
               ? null
               : FloatingActionButton(
                   mini: true,
@@ -806,6 +808,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               child: QualityMonitor(gFFI.qualityMonitorModel),
             ),
             KeyHelpTools(
+                onHide: () {
+                  setState(_dismissRemoteKeyboard);
+                  gFFI.invokeMethod("enable_soft_keyboard", false);
+                },
                 keyboardIsVisible: keyboardIsVisible,
                 showGestureHelp: _showGestureHelp),
             SizedBox(
@@ -1064,8 +1070,9 @@ class KeyHelpTools extends StatefulWidget {
   /// need to show by external request, etc [keyboardIsVisible] or [changeTouchMode]
   bool get requestShow => keyboardIsVisible || (!isAndroid && showGestureHelp);
 
+  final VoidCallback onHide;
   KeyHelpTools(
-      {required this.keyboardIsVisible, required this.showGestureHelp});
+      {required this.keyboardIsVisible, required this.showGestureHelp, required this.onHide});
 
   @override
   State<KeyHelpTools> createState() => _KeyHelpToolsState();
@@ -1100,6 +1107,21 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
         onPressed: onPressed);
   }
 
+  Widget _androidStrip(Widget? strip) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final available = constraints.biggest;
+      final visible = strip != null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || visible != widget.keyboardIsVisible ||
+            !available.isFinite || available.isEmpty) return;
+        if (visible) _updateRect();
+        gFFI.canvasModel.updateAndroidTypingViewport(available, visible);
+      });
+      return strip == null ? const SizedBox.shrink() :
+          Align(alignment: Alignment.bottomCenter, child: strip);
+    });
+  }
+
   _updateRect() {
     RenderObject? renderObject = _key.currentContext?.findRenderObject();
     if (renderObject == null) {
@@ -1120,7 +1142,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     if (!widget.requestShow) {
       gFFI.cursorModel
           .keyHelpToolsVisibilityChanged(null, widget.keyboardIsVisible);
-      return Offstage();
+      return isAndroid ? _androidStrip(null) : Offstage();
     }
     final size = MediaQuery.of(context).size;
 
@@ -1246,6 +1268,29 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
         sendPrompt(isMac, 'VK_S');
       }),
     ];
+    if (isAndroid) {
+      return _androidStrip(Container(
+        key: _key,
+        height: shortcutHeight,
+        color: const Color(0xFF171A20),
+        child: Row(children: [
+          Expanded(child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              ...modifiers,
+              ...keys,
+              if (_fn) ...fn.where((item) => item is! SizedBox),
+              if (_more) ...more.where((item) => item is! SizedBox),
+            ]),
+          )),
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            icon: const Icon(Icons.keyboard_hide, color: Colors.white, size: 21),
+            onPressed: widget.onHide,
+          ),
+        ]),
+      ));
+    }
     final space = size.width > 320 ? 4.0 : 2.0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.requestShow) _updateRect();
