@@ -2457,47 +2457,48 @@ class CanvasModel with ChangeNotifier {
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
   Size? _typingViewport;
-  Size? _typingDisplay;
-  Size? _beforeTypingSize;
+  TypingAnchor? _typingAnchor;
 
   // Paint, cursor and touch input all read this same canvas transform.
   void updateAndroidTypingViewport(Size available, bool visible) {
+    if (!visible && _typingAnchor == null) return;
     final display = Size(getDisplayWidth().toDouble(), getDisplayHeight().toDouble());
+    // The navigation bar can change the usable width without a rotation.
+    final screen = ui.window.physicalSize;
     if (!visible) {
-      if (_typingViewport == null) return;
+      final anchor = _typingAnchor!;
       _typingViewport = null;
-      final restore = display == _typingDisplay &&
-          _beforeTypingSize?.width == available.width;
-      _size = restore ? _beforeTypingSize! : available;
-      _typingDisplay = _beforeTypingSize = null;
-      if (restore && _offsetBeforeMobileSoftKeyboard != null &&
-          _scaleBeforeMobileSoftKeyboard != null) {
-        _x = _offsetBeforeMobileSoftKeyboard!.dx;
-        _y = _offsetBeforeMobileSoftKeyboard!.dy;
-        _scale = _scaleBeforeMobileSoftKeyboard!;
+      _typingAnchor = null;
+      if (anchor.display == display && anchor.screen == screen) {
+        _size = anchor.canvas;
+        _x = anchor.origin.dx;
+        _y = anchor.origin.dy;
+        _scale = anchor.scale;
         notifyListeners();
       } else {
         _lastViewStyle = ViewStyle.defaultViewStyle();
         updateViewStyle();
       }
-      _offsetBeforeMobileSoftKeyboard = null;
-      _scaleBeforeMobileSoftKeyboard = null;
       return;
     }
     final viewport = typingViewport(available);
-    if (viewport == _typingViewport && display == _typingDisplay) return;
-    final fit = fitWhileTyping(display, viewport,
-        _scaleBeforeMobileSoftKeyboard ?? _scale);
-    if (fit == null) return;
-    if (_typingViewport == null) {
-      saveMobileOffsetBeforeSoftKeyboard();
-      _beforeTypingSize = _size;
-    }
+    if (viewport.isEmpty || !viewport.isFinite || display.isEmpty ||
+        _size.isEmpty || _scale <= 0 || !_scale.isFinite) return;
+    if (viewport == _typingViewport && display == _typingAnchor?.display) return;
+    final cursor = parent.target?.cursorModel;
+    final anchor = _typingAnchor ??= TypingAnchor(
+      origin: Offset(_x, _y),
+      scale: _scale,
+      pointer: cursor == null ? null : Offset(cursor.x, cursor.y),
+      canvas: _size,
+      screen: screen,
+      display: display,
+    );
     _typingViewport = _size = viewport;
-    _typingDisplay = display;
-    _scale = fit.scale;
-    _x = fit.offset.dx;
-    _y = fit.offset.dy;
+    if (display == anchor.display && screen == anchor.screen &&
+        _scale == anchor.scale) {
+      _y = anchor.offsetFor(viewport).dy;
+    }
     notifyListeners();
   }
 
@@ -2555,6 +2556,12 @@ class CanvasModel with ChangeNotifier {
       return;
     }
 
+    // A delayed orientation refresh must not fit the desktop into the IME gap.
+    final typing = _typingAnchor;
+    if (typing != null && typing.screen == ui.window.physicalSize &&
+        typing.display == Size(getDisplayWidth().toDouble(), getDisplayHeight().toDouble())) {
+      return;
+    }
     updateSize();
     final displayWidth = getDisplayWidth();
     final displayHeight = getDisplayHeight();
@@ -2933,7 +2940,8 @@ class CanvasModel with ChangeNotifier {
     _y = 0;
     _scale = 1.0;
     _lastViewStyle = ViewStyle.defaultViewStyle();
-    _typingViewport = _typingDisplay = _beforeTypingSize = null;
+    _typingViewport = null;
+    _typingAnchor = null;
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileRestoreCanvasOffset?.cancel();
     _offsetBeforeMobileSoftKeyboard = null;

@@ -3,28 +3,65 @@ import 'package:flutter_hbb/hdobby/keyboard_viewport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const display = Size(1920, 1080);
-  for (final room in const [Size(384, 410), Size(840, 146), Size(320, 138)]) {
-    test('keeps bottom and right edges visible in $room', () {
+  TypingAnchor anchor(Offset? point) => TypingAnchor(
+        origin: const Offset(-120, -80),
+        scale: 0.5,
+        pointer: point,
+        canvas: const Size(840, 400),
+        screen: const Size(2100, 1000),
+        display: const Size(1920, 1080),
+      );
+
+  for (final (room, expectedY) in const [
+    (Size(384, 410), 342.0),
+    (Size(840, 146), 78.0),
+    (Size(320, 138), 70.5)
+  ]) {
+    test('lift a covered line without scaling or shifting X in $room', () {
       final viewport = typingViewport(room);
-      final fit = fitWhileTyping(display, viewport, 1)!;
       expect(viewport.height, room.height - 44);
-      expect(fit.offset.dx, greaterThanOrEqualTo(-1e-8));
-      expect(fit.offset.dy, greaterThanOrEqualTo(-1e-8));
-      expect(fit.offset.dy + display.height * fit.scale,
-          lessThanOrEqualTo(viewport.height + 1e-8));
-      expect(fit.offset.dx + display.width * fit.scale,
-          lessThanOrEqualTo(viewport.width + 1e-8));
-      const tap = Offset(1830, 1050);
-      final painted = fit.offset + tap * fit.scale;
-      expect(
-          ((painted - fit.offset) / fit.scale - tap).distance, lessThan(1e-8));
+      const tap = Offset(600, 940);
+      final snapshot = anchor(tap);
+      final offset = snapshot.offsetFor(viewport);
+      expect(offset.dx, snapshot.origin.dx);
+      final painted = offset + tap * snapshot.scale;
+      expect(painted.dy, expectedY);
+      expect((painted - offset) / snapshot.scale, tap);
     });
   }
-  test('never zooms in and ignores transient zero-size layouts', () {
-    expect(fitWhileTyping(display, const Size(500, 300), 0.1)!.scale, 0.1);
-    expect(fitWhileTyping(display, typingViewport(const Size(500, 42)), 1),
-        isNull);
-    expect(fitWhileTyping(Size.zero, display, 1), isNull);
+
+  test('do not move visible lines, unknown pointers or offscreen echoes', () {
+    for (final point in [
+      null,
+      const Offset(-10000, -10000),
+      const Offset(100, 850),
+      const Offset(700, 1050),
+      const Offset(600, 260)
+    ]) {
+      final snapshot = anchor(point);
+      expect(snapshot.offsetFor(const Size(840, 120)), snapshot.origin);
+    }
+  });
+
+  test('IME animation and suggestion rows never accumulate offsets', () {
+    final snapshot = anchor(const Offset(600, 840));
+    for (final height in [200.0, 120.0, 170.0, 120.0, 400.0]) {
+      final offset = snapshot.offsetFor(Size(840, height));
+      expect(offset.dy, height == 400 ? -80 : height - 444);
+    }
+    expect(snapshot.offsetFor(typingViewport(const Size(840, 40))),
+        snapshot.origin);
+  });
+
+  test('keep the bottom line readable on a centered portrait desktop', () {
+    const portrait = TypingAnchor(
+      origin: Offset(0, 292),
+      scale: 0.2,
+      pointer: Offset(960, 1075),
+      canvas: Size(384, 800),
+      screen: Size(1152, 2400),
+      display: Size(1920, 1080),
+    );
+    expect(portrait.offsetFor(const Size(384, 300)), const Offset(0, 61));
   });
 }
