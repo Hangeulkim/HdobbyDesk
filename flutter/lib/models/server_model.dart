@@ -11,6 +11,7 @@ import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../common.dart';
+import '../hdobby/connection_manager_idle.dart';
 import '../common/formatter/id_formatter.dart';
 import '../desktop/pages/server_page.dart' as desktop;
 import '../desktop/widgets/tabbar_widget.dart';
@@ -38,7 +39,7 @@ class ServerModel with ChangeNotifier {
   String _temporaryPasswordLength = "";
   bool _allowNumericOneTimePassword = false;
   String _approveMode = "";
-  int _zeroClientLengthCounter = 0;
+  final _idle = ConnectionManagerIdle();
 
   late String _emptyIdShow;
   late final IDTextEditingController _serverId;
@@ -166,13 +167,18 @@ class ServerModel with ChangeNotifier {
           updateClientState(res);
         } else {
           if (_clients.isEmpty) {
-            hideCmWindow();
-            if (_zeroClientLengthCounter++ == 12) {
-              // 6 second
+            if (_idle.enter()) hideCmWindow();
+            // The native CM exits if its status pipe to the host closes.
+            // Reuse only an attached manager, never an orphan from startup.
+            if (await _idle.shouldClose(
+                  windows: isWindows,
+                  hostSynced: bind.optionSynced,
+                  clientCount: bind.cmGetClientsLength,
+                ) && _clients.isEmpty) {
               windowManager.close();
             }
           } else {
-            _zeroClientLengthCounter = 0;
+            _idle.reset();
             if (!hideCm) showCmWindow();
           }
         }
@@ -592,6 +598,7 @@ class ServerModel with ChangeNotifier {
   }
 
   void _addTab(Client client) {
+    _idle.reset();
     tabController.add(TabInfo(
         key: client.id.toString(),
         label: client.name,

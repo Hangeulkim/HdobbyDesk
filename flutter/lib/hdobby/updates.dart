@@ -13,7 +13,7 @@ import 'release_manifest.dart';
 import 'android_update.dart';
 
 const _releases = 'https://github.com/Hangeulkim/HdobbyDesk/releases/latest';
-const _build = 2161;
+const _build = 2167;
 HttpClient? _client;
 Timer? _timer;
 
