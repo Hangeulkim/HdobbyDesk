@@ -1,4 +1,26 @@
-# Windows 포터블 2167 · Android 2160 이상 호환
+# Windows 2168 · Android 2160 이상 호환
+
+## 2168 단일 실행 파일과 Windows 서비스
+
+로컬에서 처음 실행하세요. 기존 포터블이나 다른 설치본이 감지되면 연결을 끊거나
+덮어쓰지 않고 설치를 중단합니다. 기존 연결이 필요할 때는 종료하지 마세요.
+
+1. 릴리스의 SHA256SUMS.txt와 파일을 대조하고 HdobbyDesk-Windows-x64-2168.exe를 실행합니다.
+2. 서비스 설치에 동의하고 Windows 관리자 승인 요청을 확인합니다. Windows Installer가
+   Program Files 아래에 호스트를 설치하고 HdobbyDesk 서비스를 LocalSystem으로 자동 시작합니다.
+3. 다음부터 같은 실행 파일이나 시작 메뉴에서 앱을 엽니다. 설치된 서비스가 중지돼 있으면
+   재설치하지 않고 알립니다. 별도 장치 드라이버 설치와 보안 제품의 확인은 별개입니다.
+4. 기존 HdobbyDesk-data를 서비스에 복사하지 않습니다. 기기 등록, 비밀번호와 개인 중계 설정을
+   확인한 뒤 외부에서 접속하세요. Windows 보안 화면 조작을 보장하지 않습니다.
+5. Windows 설정의 설치된 앱에서 HdobbyDesk를 제거하면 서비스와 설치 파일도 제거됩니다.
+   다운로드한 EXE를 지워도 서비스는 유지됩니다. 사용자 설정이나 기존 포터블 데이터는 남을 수 있습니다.
+
+빌드는 Windows x64 Python 3.12와 .NET Framework 4.x에서 진행합니다. Flutter의
+release_bundle_windows-x64_assets 출력을 준비한 뒤 저장소 루트에서 실행합니다.
+
+    python3 scripts/package_windows_service.py <2167-zip> <flutter-output> <output-folder>
+
+## 2167 ZIP 포터블
 
 개인 전용 NTFS 폴더에서 실행하세요. 단일 EXE는 원본 EXE 옆에, ZIP은 압축을 푼 폴더에
 `HdobbyDesk-data`를 만듭니다. 설정과 접속 기록은 그 안의 `config`에, 로그는 `log`에 저장됩니다.
