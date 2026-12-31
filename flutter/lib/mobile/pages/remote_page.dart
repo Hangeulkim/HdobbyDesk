@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_hbb/hdobby/finger_calibration.dart';
 import 'package:flutter_hbb/hdobby/android_typing_bar.dart';
 import 'package:flutter_hbb/hdobby/keyboard_viewport.dart';
 import 'package:flutter_hbb/hdobby/input_helper.dart';
@@ -502,6 +503,51 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     inputModel.inputKey(char);
   }
 
+  final _corrections = <Orientation, Offset>{};
+
+  String _correctionKey(Orientation orientation) =>
+      'android-finger-correction-${orientation.name}';
+
+  Offset _correction(Orientation orientation) => _corrections.putIfAbsent(
+      orientation,
+      () => readFingerCorrection(
+          bind.mainGetLocalOption(key: _correctionKey(orientation))));
+
+  Future<void> _calibrateFinger() async {
+    _collapseToolbar();
+    final orientation = MediaQuery.orientationOf(context);
+    final result = await showDialog<Offset>(
+        context: context,
+        useSafeArea: false,
+        builder: (ctx) => FingerCalibration(
+            key: ValueKey(MediaQuery.orientationOf(ctx))));
+    if (!mounted || result == null ||
+        MediaQuery.orientationOf(context) != orientation) return;
+    setState(() => _corrections[orientation] = result);
+    await bind.mainSetLocalOption(
+        key: _correctionKey(orientation),
+        value: '${result.dx},${result.dy}');
+  }
+
+  Widget _quickKeyboard() => Material(
+        color: const Color(0xff203454),
+        shape: const CircleBorder(side: BorderSide(color: Colors.white54)),
+        elevation: 4,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: openKeyboard,
+          onLongPress: _calibrateFinger,
+          child: Semantics(
+            button: true,
+            label: Localizations.localeOf(context).languageCode == 'ko'
+                ? '키보드, 길게 누르면 손가락 터치 보정'
+                : 'Keyboard, hold to calibrate touch',
+            child: const SizedBox.square(
+                dimension: 48, child: Icon(Icons.keyboard, color: Colors.white)),
+          ),
+        ),
+      );
+
   void openKeyboard() {
     final allowWaylandKeyboard =
         mainGetPeerBoolOptionSync(widget.id, kPeerOptionAllowWaylandKeyboard);
@@ -561,6 +607,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         keyboardVisibilityController.isVisible && _showEdit;
     final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
 
+    final ffiModel = Provider.of<FfiModel>(context);
+    final quickKeyboard = isAndroid && !ffiModel.viewOnly &&
+        ffiModel.keyboard && ffiModel.pi.displays.isNotEmpty &&
+        !_showGestureHelp && !_showEdit;
     final page = WillPopScope(
       onWillPop: () async {
         if (isAndroid && _showEdit) {
@@ -581,7 +631,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               : null,
           floatingActionButton: !showActionButton || (isAndroid && keyboardIsVisible)
               ? null
-              : FloatingActionButton(
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                if (quickKeyboard) ...[_quickKeyboard(), const SizedBox(width: 6)],
+                FloatingActionButton(
                   mini: true,
                   child: Icon(
                     (keyboardIsVisible || _showGestureHelp)
@@ -603,6 +655,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       }
                     });
                   }),
+              ]),
           bottomNavigationBar: Obx(() => Stack(
                 alignment: Alignment.bottomCenter,
                 children: [
@@ -651,6 +704,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 child: inputModel.isPhysicalMouse.value
                                     ? getBodyForMobile()
                                     : RawTouchGestureDetectorRegion(
+                                        fingerCorrection: isAndroid
+                                            ? _correction(orientation)
+                                            : Offset.zero,
                                         child: getBodyForMobile(),
                                         ffi: gFFI,
                                       ),
@@ -755,7 +811,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                               ? []
                               : gFFI.ffiModel.isPeerAndroid
                                   ? [
-                                      IconButton(
+                                      if (!isAndroid) IconButton(
                                           color: Colors.white,
                                           icon: Icon(Icons.keyboard),
                                           onPressed: openKeyboard),
@@ -769,7 +825,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       )
                                     ]
                                   : [
-                                      IconButton(
+                                      if (!isAndroid) IconButton(
                                           color: Colors.white,
                                           icon: Icon(Icons.keyboard),
                                           onPressed: openKeyboard),
@@ -826,6 +882,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                               },
                             ),
                           ]))),
+          if (isAndroid && !ffiModel.viewOnly && ffiModel.keyboard)
+            _quickKeyboard(),
           Obx(() => IconButton(
                 color: Colors.white,
                 icon: Icon(Icons.expand_more),

@@ -63,6 +63,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
   final Widget child;
   final FFI ffi;
   final bool isCamera;
+  final Offset fingerCorrection;
   late final InputModel inputModel = ffi.inputModel;
   late final FfiModel ffiModel = ffi.ffiModel;
 
@@ -70,6 +71,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
     required this.child,
     required this.ffi,
     this.isCamera = false,
+    this.fingerCorrection = Offset.zero,
   });
 
   @override
@@ -158,6 +160,20 @@ class _RawTouchGestureDetectorRegionState
     }
   }
 
+  Offset _contact(Offset raw, PointerDeviceKind? kind) {
+    if (kind != PointerDeviceKind.touch || !handleTouch ||
+        widget.fingerCorrection == Offset.zero || widget.isCamera ||
+        inputModel.relativeMouseMode.value || ffiModel.isPeerMobile) return raw;
+    final cursor = ffi.cursorModel;
+    final target = raw + widget.fingerCorrection;
+    // Keep edge controls reachable. Never move a tap out of a blocked area.
+    if (!cursor.isInRemoteRect(raw) || cursor.shouldBlock(raw.dx, raw.dy) ||
+        !cursor.isInRemoteRect(target) || cursor.shouldBlock(target.dx, target.dy)) {
+      return raw;
+    }
+    return target;
+  }
+
   onTapUp(TapUpDetails d) async {
     final TapDownDetails? lastTapDownDetails = _lastTapDownDetails;
     _lastTapDownDetails = null;
@@ -173,7 +189,8 @@ class _RawTouchGestureDetectorRegionState
       final point = isAndroid && !_touchModePanStarted
           ? _directTaps.resolve(lastTapDownDetails, d, _tapClock.elapsed)
           : d.localPosition;
-      final isMoved = await ffi.cursorModel.move(point.dx, point.dy);
+      final target = _contact(point, d.kind);
+      final isMoved = await ffi.cursorModel.move(target.dx, target.dy);
       if (!isMoved) _directTaps.reset();
       if (isMoved) {
         // If pan already handled 'down', don't send it again.
@@ -211,8 +228,9 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
     if (handleTouch) {
-      _lastPosOfDoubleTapDown = d.localPosition;
-      await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
+      final target = _contact(d.localPosition, d.kind);
+      _lastPosOfDoubleTapDown = target;
+      await ffi.cursorModel.move(target.dx, target.dy);
     } else {
       _lastTapDownPositionForMouseMode = d.localPosition;
     }
@@ -389,7 +407,8 @@ class _RawTouchGestureDetectorRegionState
             (DateTime.now().millisecondsSinceEpoch - _cacheLongPressPositionTs < 500
                 ? _cacheLongPressPosition
                 : d.localPosition);
-        if (!await ffi.cursorModel.move(start.dx, start.dy)) return;
+        final target = _contact(start, lastDeviceKind);
+        if (!await ffi.cursorModel.move(target.dx, target.dy)) return;
       } else if (lastTapDownDetails != null) {
         await ffi.cursorModel.move(lastTapDownDetails.localPosition.dx,
             lastTapDownDetails.localPosition.dy);
@@ -430,7 +449,8 @@ class _RawTouchGestureDetectorRegionState
       }
       if (generation != _touchPanGeneration) return;
       _touchPanButtonDown = true;
-      await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
+      final target = _contact(d.localPosition, lastDeviceKind);
+      await ffi.cursorModel.move(target.dx, target.dy);
     } else {
       final offset = ffi.cursorModel.offset;
       final cursorX = offset.dx;
@@ -466,7 +486,8 @@ class _RawTouchGestureDetectorRegionState
     if (inputModel.relativeMouseMode.value) {
       await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
     } else {
-      await ffi.cursorModel.updatePan(d.delta, d.localPosition, handleTouch);
+      await ffi.cursorModel.updatePan(
+          d.delta, _contact(d.localPosition, lastDeviceKind), handleTouch);
     }
   }
 
@@ -650,7 +671,10 @@ class _RawTouchGestureDetectorRegionState
               unawaited(HapticFeedback.mediumImpact());
               return true;
             };
-          instance.move = (point) => cursor.move(point.dx, point.dy);
+          instance.move = (point) {
+            final target = _contact(point, PointerDeviceKind.touch);
+            return cursor.move(target.dx, target.dy);
+          };
           instance.button = (down) =>
               input.sendMouse(down ? 'down' : 'up', MouseButtons.left);
           instance.rightClick = () => input.tap(MouseButtons.right);

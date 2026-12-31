@@ -22,7 +22,8 @@ class DirectTapTracker {
       return start;
     }
     final drift = (up.localPosition - start).distance;
-    final position = drift <= (finger ? 8.0 : 1.0) ? start : up.localPosition;
+    // Once the arena accepted a finger tap, lift-off drift is not a drag.
+    final position = finger || drift <= 1.0 ? start : up.localPosition;
     final last = _last;
     if (last != null &&
         _kind == up.kind &&
